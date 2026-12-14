@@ -329,6 +329,62 @@ pub struct LibraryInventoryItem {
     pub process_attributions: Vec<ProcessLibraryAttribution>,
     #[serde(default)]
     pub confidence_explanation: Option<String>,
+    /// Analisis statis metadata ELF opsional (Phase 3 — hanya diisi saat mode `--detailed` diminta eksplisit).
+    #[serde(default)]
+    pub native_analysis: Option<NativeLibraryAnalysis>,
+}
+
+/// Petunjuk klasifikasi stack jaringan/kripto native yang terdeteksi dari bukti string tertanam,
+/// bukan klaim pasti — selalu disertai `version_evidence` sebagai dasar bukti.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum NetworkStackHint {
+    Cronet,
+    Boringssl,
+    Unknown,
+}
+
+impl NetworkStackHint {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            NetworkStackHint::Cronet => "CRONET",
+            NetworkStackHint::Boringssl => "BORINGSSL",
+            NetworkStackHint::Unknown => "UNKNOWN",
+        }
+    }
+}
+
+/// Analisis statis read-only metadata ELF satu berkas `.so` (Phase 3 — opsional, diminta eksplisit via `--detailed`).
+/// Hanya membaca & mem-parsing header/metadata; tidak pernah memuat (`dlopen`), mengeksekusi, menyuntik,
+/// atau memodifikasi berkas apa pun.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NativeLibraryAnalysis {
+    /// Kelas ELF: `ELF32` atau `ELF64`.
+    pub elf_class: String,
+    /// Arsitektur target mesin ELF (mis. `AARCH64`).
+    pub machine: String,
+    /// Apakah berkas merupakan Position-Independent Executable/shared object (`ET_DYN`).
+    pub is_pie: bool,
+    /// Alamat entry point bila bukan nol.
+    pub entry_point: Option<u64>,
+    /// Nilai `DT_SONAME` bila ada.
+    pub soname: Option<String>,
+    /// Daftar dependensi `DT_NEEDED` (dibatasi jumlahnya untuk keamanan memori/tampilan).
+    pub needed_libraries: Vec<String>,
+    /// Jumlah total entri pada tabel simbol dinamis (`.dynsym`).
+    pub dynsym_count: usize,
+    /// Sampel nama simbol dinamis yang didefinisikan (exported), diurutkan & dibatasi jumlahnya.
+    pub exported_symbols_sample: Vec<String>,
+    /// Jumlah total section header ELF.
+    pub section_count: usize,
+    /// Ukuran berkas dalam byte.
+    pub file_size_bytes: u64,
+    /// Versi yang terdeteksi dari string tertanam (mis. dari pola `Cronet/<versi>` atau `Chrome/<versi>`), bila ada.
+    pub detected_version: Option<String>,
+    /// Penjelasan bukti string tertanam yang mendasari `detected_version`/`network_stack_hint`.
+    pub version_evidence: Option<String>,
+    /// Petunjuk stack jaringan/kripto (bukan klaim pasti) berdasarkan bukti string tertanam atau nama berkas.
+    pub network_stack_hint: Option<NetworkStackHint>,
 }
 
 /// Satu hasil pemeriksaan diagnostik terstruktur.
@@ -377,6 +433,10 @@ pub struct ScanConfig {
     pub target_package: Option<String>,
     #[serde(default = "default_target_libraries")]
     pub target_libraries: Vec<String>,
+    /// Bila `true`, perkaya setiap item library `LOADED` dengan `native_analysis`
+    /// (header ELF, dynamic section, symbol table, pemindaian string versi). Read-only, opsional, non-default.
+    #[serde(default)]
+    pub detailed_native_analysis: bool,
 }
 
 impl Default for ScanConfig {
@@ -388,6 +448,7 @@ impl Default for ScanConfig {
             max_maps: 65_536,
             target_package: None,
             target_libraries: default_target_libraries(),
+            detailed_native_analysis: false,
         }
     }
 }

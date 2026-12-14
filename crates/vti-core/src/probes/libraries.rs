@@ -763,6 +763,7 @@ pub fn collect_with_targets(
                 is_deleted_mapping: agg.has_deleted,
                 process_attributions: agg.attributions.values().cloned().collect(),
                 confidence_explanation: Some(explanation),
+                native_analysis: None,
             });
         } else {
             let classification =
@@ -840,6 +841,7 @@ pub fn collect_with_targets(
                 is_deleted_mapping: false,
                 process_attributions: Vec::new(),
                 confidence_explanation: Some(explanation),
+                native_analysis: None,
             });
         }
     }

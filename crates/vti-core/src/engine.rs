@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use crate::error::VtiError;
 use crate::models::{DiagnosticCheck, DiagnosticReport, ReportSummary, ScanConfig, Verdict};
-use crate::probes::{environment, libraries, processes, root, selinux};
+use crate::probes::{environment, libraries, native_analysis, processes, root, selinux};
 use crate::sys::{now_epoch_secs, CancelToken};
 
 pub const TOOL_NAME: &str = "VPhoneOS TLS Inspector";
@@ -52,7 +52,7 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
     let (proc_res, c_proc) = processes::collect(config.max_procs, cancel)?;
 
     cancel.check()?;
-    let (lib_inv, maps_meta, c_libs) = libraries::collect_with_targets(
+    let (mut lib_inv, maps_meta, c_libs) = libraries::collect_with_targets(
         &proc_res,
         config.initial_scan_limit,
         config.max_maps,
@@ -60,6 +60,10 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
         &config.target_libraries,
         cancel,
     )?;
+
+    if config.detailed_native_analysis {
+        native_analysis::enrich_inventory_with_native_analysis(&mut lib_inv);
+    }
 
     let checks = vec![c_env, c_root, c_selinux, c_proc, c_libs];
     let summary = aggregate_summary(&checks);
@@ -216,6 +220,70 @@ pub fn report_to_markdown(report: &DiagnosticReport) -> String {
             pids
         );
     }
+
+    let detailed: Vec<_> = report
+        .libraries
+        .iter()
+        .filter_map(|lib| lib.native_analysis.as_ref().map(|a| (lib, a)))
+        .collect();
+    if !detailed.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "## Analisis Detail Metadata ELF (Read-Only, `--detailed`)"
+        );
+        for (lib, a) in detailed {
+            let _ = writeln!(out);
+            let _ = writeln!(out, "### `{}`", lib.name);
+            let _ = writeln!(
+                out,
+                "- **Kelas/Mesin ELF:** `{}` / `{}` | **PIE:** `{}` | **Ukuran:** `{}` byte",
+                a.elf_class, a.machine, a.is_pie, a.file_size_bytes
+            );
+            let _ = writeln!(
+                out,
+                "- **SHA-256:** `{}`",
+                lib.sha256.as_deref().unwrap_or("-")
+            );
+            let _ = writeln!(
+                out,
+                "- **SONAME:** `{}`",
+                a.soname.as_deref().unwrap_or("-")
+            );
+            let _ = writeln!(
+                out,
+                "- **Dependensi (`DT_NEEDED`):** {}",
+                if a.needed_libraries.is_empty() {
+                    "-".to_string()
+                } else {
+                    a.needed_libraries.join(", ")
+                }
+            );
+            let _ = writeln!(
+                out,
+                "- **Simbol Dinamis:** `{}` total, sampel {} ditampilkan",
+                a.dynsym_count,
+                a.exported_symbols_sample.len()
+            );
+            let _ = writeln!(
+                out,
+                "- **Petunjuk Stack Jaringan/Kripto:** `{}` (bukan klaim pasti — lihat bukti)",
+                a.network_stack_hint
+                    .map(|h| h.as_str())
+                    .unwrap_or("TIDAK_TERIDENTIFIKASI")
+            );
+            let _ = writeln!(
+                out,
+                "- **Versi Terdeteksi:** `{}`",
+                a.detected_version.as_deref().unwrap_or("-")
+            );
+            let _ = writeln!(
+                out,
+                "- **Bukti String Tertanam:** {}",
+                a.version_evidence.as_deref().unwrap_or("-")
+            );
+        }
+    }
     out
 }
 
@@ -316,6 +384,7 @@ mod tests {
                 confidence_explanation: Some(
                     "Keyakinan TINGGI: 3 mapping terobservasi".to_string(),
                 ),
+                native_analysis: None,
             }],
             maps_scan_metadata: Some(MapsScanMetadata {
                 total_lines: Some(5481),
