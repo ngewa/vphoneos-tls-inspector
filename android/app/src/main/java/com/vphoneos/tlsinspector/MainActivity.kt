@@ -426,7 +426,8 @@ fun LibrariesScreen(vm: InspectorViewModel) {
                     }
                     if (noteText != null) append("\nCatatan: $noteText")
                 }
-                StatusCard("$name — $clsLabel", details)
+                    StatusCard("$name — $clsLabel", details)
+                }
             }
         }
     }
