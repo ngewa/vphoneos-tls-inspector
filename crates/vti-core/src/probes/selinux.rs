@@ -106,7 +106,10 @@ mod tests {
     fn test_selinux_classification() {
         assert_eq!(parse_enforce_file("1\n"), SelinuxState::Enforcing);
         assert_eq!(parse_enforce_file("0"), SelinuxState::Permissive);
-        assert_eq!(parse_getenforce_output("Disabled\n"), SelinuxState::Disabled);
+        assert_eq!(
+            parse_getenforce_output("Disabled\n"),
+            SelinuxState::Disabled
+        );
         assert_eq!(parse_getenforce_output("invalid"), SelinuxState::Unknown);
     }
 }

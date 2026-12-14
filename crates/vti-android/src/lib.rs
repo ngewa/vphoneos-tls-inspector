@@ -84,15 +84,15 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeRunAud
         } else {
             PermissionMode::Standard
         },
-        max_procs: 256,
-        max_maps: 512,
         target_package: pkg_filter,
+        ..ScanConfig::default()
     };
 
     let token = reset_and_get_token();
     let out = match run_audit(&cfg, &token) {
-        Ok(report) => report_to_json(&report, true)
-            .unwrap_or_else(|e| error_json(e.code(), &e.to_string())),
+        Ok(report) => {
+            report_to_json(&report, true).unwrap_or_else(|e| error_json(e.code(), &e.to_string()))
+        }
         Err(e) => error_json(e.code(), &e.to_string()),
     };
     to_jstring(&mut env, &out)
@@ -120,9 +120,8 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeExport
         } else {
             PermissionMode::Standard
         },
-        max_procs: 256,
-        max_maps: 512,
         target_package: pkg_filter,
+        ..ScanConfig::default()
     };
 
     let token = reset_and_get_token();

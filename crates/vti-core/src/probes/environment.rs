@@ -37,7 +37,10 @@ pub fn parse_meminfo(lines: &[String]) -> (Option<u64>, Option<u64>) {
     let mut avail = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
-            let num = v.split_whitespace().next().and_then(|s| s.parse::<u64>().ok());
+            let num = v
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok());
             match k.trim() {
                 "MemTotal" => total = num,
                 "MemAvailable" => avail = num,
@@ -191,7 +194,8 @@ mod tests {
             "MemAvailable: 4096000 kB".to_string(),
         ];
         assert_eq!(parse_meminfo(&mem), (Some(8192000), Some(4096000)));
-        let df = "Filesystem 1K-blocks Used Available Use% Mounted\n/dev/dm-0 1000 400 600 40% /data\n";
+        let df =
+            "Filesystem 1K-blocks Used Available Use% Mounted\n/dev/dm-0 1000 400 600 40% /data\n";
         assert_eq!(parse_df_k(df), (Some(1000), Some(600)));
     }
 }

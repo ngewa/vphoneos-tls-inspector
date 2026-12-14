@@ -269,15 +269,25 @@ fun ProcessesScreen(vm: InspectorViewModel) {
 @Composable
 fun LibrariesScreen(vm: InspectorViewModel) {
     val libs = vm.parsedReport?.optJSONArray("libraries")
+    val meta = vm.parsedReport?.optJSONObject("maps_scan_metadata")
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("Inventaris Library Native", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        item {
+            Text("Inventaris Library Native", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (meta != null) {
+                Text(
+                    "Kelengkapan: ${meta.optString("completion")} | Baris: ${meta.optInt("scanned_lines")} | Batas: ${meta.optInt("scan_limit")}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
         if (libs == null) {
             item { Text("Belum ada data inventaris library. Jalankan pemindaian terlebih dahulu.") }
         } else {
             items(libs.length()) { idx ->
                 val item = libs.getJSONObject(idx)
+                val cls = item.optString("classification", item.optString("load_status"))
                 StatusCard(
-                    "${item.optString("name")} — ${item.optString("load_status")}",
+                    "${item.optString("name")} — $cls",
                     item.optString("path", item.optString("note", "-"))
                 )
             }

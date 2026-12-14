@@ -98,7 +98,8 @@ pub fn collect(mode: PermissionMode) -> (RootInfo, DiagnosticCheck) {
                 limitations.push(format!("su -c id -u mengembalikan: {}", out));
             }
             Err(e) => {
-                limitations.push("Eksekusi su read-only tidak diizinkan atau tidak tersedia".to_string());
+                limitations
+                    .push("Eksekusi su read-only tidak diizinkan atau tidak tersedia".to_string());
                 err_details = Some(e.to_string());
             }
         }

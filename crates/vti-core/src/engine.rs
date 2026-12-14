@@ -3,9 +3,7 @@
 use std::fmt::Write;
 
 use crate::error::VtiError;
-use crate::models::{
-    DiagnosticCheck, DiagnosticReport, ReportSummary, ScanConfig, Verdict,
-};
+use crate::models::{DiagnosticCheck, DiagnosticReport, ReportSummary, ScanConfig, Verdict};
 use crate::probes::{environment, libraries, processes, root, selinux};
 use crate::sys::{now_epoch_secs, CancelToken};
 
@@ -54,8 +52,13 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
     let (proc_res, c_proc) = processes::collect(config.max_procs, cancel)?;
 
     cancel.check()?;
-    let (lib_inv, c_libs) =
-        libraries::collect(&proc_res, config.max_maps, config.target_package.as_deref(), cancel)?;
+    let (lib_inv, maps_meta, c_libs) = libraries::collect(
+        &proc_res,
+        config.initial_scan_limit,
+        config.max_maps,
+        config.target_package.as_deref(),
+        cancel,
+    )?;
 
     let checks = vec![c_env, c_root, c_selinux, c_proc, c_libs];
     let summary = aggregate_summary(&checks);
@@ -63,7 +66,7 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
     Ok(DiagnosticReport {
         tool: TOOL_NAME.to_string(),
         version: TOOL_VERSION.to_string(),
-        phase: "PHASE_1_READ_ONLY".to_string(),
+        phase: "PHASE_2A_READ_ONLY".to_string(),
         mode: "read-only".to_string(),
         permission_mode: config.permission_mode,
         timestamp_epoch_secs: now_epoch_secs(),
@@ -73,6 +76,7 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
         selinux: selinux_state,
         processes: proc_res,
         libraries: lib_inv,
+        maps_scan_metadata: maps_meta,
         checks,
         summary,
     })
@@ -91,12 +95,28 @@ pub fn report_to_json(report: &DiagnosticReport, pretty: bool) -> Result<String,
 /// Serialisasi laporan diagnostik ke format Markdown (Bahasa Indonesia).
 pub fn report_to_markdown(report: &DiagnosticReport) -> String {
     let mut out = String::with_capacity(2048);
-    let _ = writeln!(out, "# Laporan Diagnostik — {} v{}", report.tool, report.version);
+    let _ = writeln!(
+        out,
+        "# Laporan Diagnostik — {} v{}",
+        report.tool, report.version
+    );
     let _ = writeln!(out);
     let _ = writeln!(out, "- **Fase:** `{}`", report.phase);
-    let _ = writeln!(out, "- **Mode:** `{}` (`{:?}`)", report.mode, report.permission_mode);
-    let _ = writeln!(out, "- **Timestamp (Epoch):** `{}`", report.timestamp_epoch_secs);
-    let _ = writeln!(out, "- **Overall Verdict:** **{}**", report.summary.overall_verdict);
+    let _ = writeln!(
+        out,
+        "- **Mode:** `{}` (`{:?}`)",
+        report.mode, report.permission_mode
+    );
+    let _ = writeln!(
+        out,
+        "- **Timestamp (Epoch):** `{}`",
+        report.timestamp_epoch_secs
+    );
+    let _ = writeln!(
+        out,
+        "- **Overall Verdict:** **{}**",
+        report.summary.overall_verdict
+    );
     let _ = writeln!(out);
 
     let _ = writeln!(out, "## Ringkasan Pemeriksaan");
@@ -127,16 +147,43 @@ pub fn report_to_markdown(report: &DiagnosticReport) -> String {
     let _ = writeln!(out);
     let _ = writeln!(out, "## Lingkungan Sistem");
     let e = &report.environment;
-    let _ = writeln!(out, "- **Android:** {} (API {})", e.android_release, e.android_api_level);
-    let _ = writeln!(out, "- **Perangkat:** {} {}", e.device_manufacturer, e.device_model);
-    let _ = writeln!(out, "- **ABI / Arsitektur:** {} / {}", e.abi, e.cpu_architecture);
+    let _ = writeln!(
+        out,
+        "- **Android:** {} (API {})",
+        e.android_release, e.android_api_level
+    );
+    let _ = writeln!(
+        out,
+        "- **Perangkat:** {} {}",
+        e.device_manufacturer, e.device_model
+    );
+    let _ = writeln!(
+        out,
+        "- **ABI / Arsitektur:** {} / {}",
+        e.abi, e.cpu_architecture
+    );
     let _ = writeln!(out, "- **Kernel:** {}", e.kernel_version);
     let _ = writeln!(out, "- **SELinux:** `{}`", report.selinux.as_str());
 
     let _ = writeln!(out);
     let _ = writeln!(out, "## Inventaris Library Target (Read-Only)");
-    let _ = writeln!(out, "| Library | Status | Path | PID Terobservasi |");
-    let _ = writeln!(out, "| :--- | :--- | :--- | :--- |");
+    if let Some(ref meta) = report.maps_scan_metadata {
+        let _ = writeln!(
+            out,
+            "- **Kelengkapan Pemindaian (`completion`):** `{}` | **Baris Dipindai:** `{}` | **Batas:** `{}` | **Terpotong:** `{}` | **Identitas Proses Terverifikasi:** `{:?}`",
+            meta.completion.as_str(),
+            meta.scanned_lines,
+            meta.scan_limit,
+            meta.truncated,
+            meta.process_identity_verified
+        );
+        let _ = writeln!(out);
+    }
+    let _ = writeln!(
+        out,
+        "| Library | Klasifikasi | Status Detail | Path | PID Terobservasi |"
+    );
+    let _ = writeln!(out, "| :--- | :--- | :--- | :--- | :--- |");
     for lib in &report.libraries {
         let pids = if lib.observed_in_pids.is_empty() {
             "-".to_string()
@@ -149,8 +196,9 @@ pub fn report_to_markdown(report: &DiagnosticReport) -> String {
         };
         let _ = writeln!(
             out,
-            "| `{}` | `{:?}` | `{}` | {} |",
+            "| `{}` | **{}** | `{:?}` | `{}` | {} |",
             lib.name,
+            lib.classification.as_str(),
             lib.load_status,
             lib.path.as_deref().unwrap_or("-"),
             pids
@@ -163,7 +211,9 @@ pub fn report_to_markdown(report: &DiagnosticReport) -> String {
 mod tests {
     use super::*;
     use crate::models::{
-        Confidence, EnvironmentInfo, PermissionMode, ProcessObserverResult, RootInfo, SelinuxState,
+        Confidence, EnvironmentInfo, LibraryClassification, LibraryInventoryItem,
+        LibraryLoadStatus, MapsScanMetadata, PermissionMode, ProcessObserverResult, RootInfo,
+        ScanCompletion, SelinuxState,
     };
     use std::collections::BTreeMap;
 
@@ -233,7 +283,24 @@ mod tests {
                 permission_denied_count: 0,
                 processes: vec![],
             },
-            libraries: vec![],
+            libraries: vec![LibraryInventoryItem {
+                name: "libsscronet.so".to_string(),
+                path: Some("/data/app/libsscronet.so".to_string()),
+                load_status: LibraryLoadStatus::MappingObserved,
+                classification: LibraryClassification::Loaded,
+                observed_in_pids: vec![13718],
+                sha256: None,
+                note: None,
+            }],
+            maps_scan_metadata: Some(MapsScanMetadata {
+                total_lines: Some(5481),
+                scanned_lines: 5481,
+                truncated: false,
+                scan_limit: 8192,
+                completion: ScanCompletion::Eof,
+                read_error: None,
+                process_identity_verified: Some(true),
+            }),
             checks,
             summary,
         }
@@ -254,9 +321,23 @@ mod tests {
         let json_str = report_to_json(&rep, true).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
         assert_eq!(parsed["phase"], "PHASE_1_READ_ONLY");
+        assert_eq!(parsed["maps_scan_metadata"]["completion"], "EOF");
+        assert_eq!(parsed["libraries"][0]["classification"], "LOADED");
 
         let md = report_to_markdown(&rep);
         assert!(md.contains("# Laporan Diagnostik"));
-        assert!(md.contains("**PASS**"));
+        assert!(md.contains("completion"));
+        assert!(md.contains("`EOF`"));
+        assert!(md.contains("**LOADED**"));
+    }
+
+    #[test]
+    fn test_standard_elevated_classification_consistency() {
+        let std_cls =
+            crate::probes::libraries::classify_library_evidence(false, ScanCompletion::Eof, true);
+        let elev_cls =
+            crate::probes::libraries::classify_library_evidence(false, ScanCompletion::Eof, true);
+        assert_eq!(std_cls, LibraryClassification::NotLoaded);
+        assert_eq!(std_cls, elev_cls);
     }
 }

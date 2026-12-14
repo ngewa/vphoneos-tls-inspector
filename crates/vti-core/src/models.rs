@@ -123,12 +123,69 @@ pub struct ProcessObserverResult {
     pub processes: Vec<ProcessEntry>,
 }
 
+/// Klasifikasi bukti pemuatan library native (Phase 2A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum LibraryClassification {
+    Loaded,
+    NotLoaded,
+    Unknown,
+}
+
+impl LibraryClassification {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LibraryClassification::Loaded => "LOADED",
+            LibraryClassification::NotLoaded => "NOT_LOADED",
+            LibraryClassification::Unknown => "UNKNOWN",
+        }
+    }
+}
+
+/// Status kelengkapan pemindaian `/proc/<pid>/maps`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ScanCompletion {
+    Eof,
+    SafetyLimit,
+    PermissionDenied,
+    ProcessDisappeared,
+    ReadError,
+    InvalidData,
+}
+
+impl ScanCompletion {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ScanCompletion::Eof => "EOF",
+            ScanCompletion::SafetyLimit => "SAFETY_LIMIT",
+            ScanCompletion::PermissionDenied => "PERMISSION_DENIED",
+            ScanCompletion::ProcessDisappeared => "PROCESS_DISAPPEARED",
+            ScanCompletion::ReadError => "READ_ERROR",
+            ScanCompletion::InvalidData => "INVALID_DATA",
+        }
+    }
+}
+
+/// Metadata kelengkapan pemindaian `/proc/<pid>/maps` (Phase 2A).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MapsScanMetadata {
+    pub total_lines: Option<usize>,
+    pub scanned_lines: usize,
+    pub truncated: bool,
+    pub scan_limit: usize,
+    pub completion: ScanCompletion,
+    pub read_error: Option<String>,
+    pub process_identity_verified: Option<bool>,
+}
+
 /// Item inventaris library native.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LibraryInventoryItem {
     pub name: String,
     pub path: Option<String>,
     pub load_status: LibraryLoadStatus,
+    pub classification: LibraryClassification,
     pub observed_in_pids: Vec<u32>,
     pub sha256: Option<String>,
     pub note: Option<String>,
@@ -159,11 +216,12 @@ pub struct ReportSummary {
     pub overall_verdict: String,
 }
 
-/// Konfigurasi pemindaian Phase 1.
+/// Konfigurasi pemindaian Phase 1 & Phase 2A.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanConfig {
     pub permission_mode: PermissionMode,
     pub max_procs: usize,
+    pub initial_scan_limit: usize,
     pub max_maps: usize,
     pub target_package: Option<String>,
 }
@@ -173,13 +231,14 @@ impl Default for ScanConfig {
         Self {
             permission_mode: PermissionMode::Standard,
             max_procs: 256,
-            max_maps: 512,
+            initial_scan_limit: 1024,
+            max_maps: 65_536,
             target_package: None,
         }
     }
 }
 
-/// Laporan diagnostik lengkap Phase 1.
+/// Laporan diagnostik lengkap.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiagnosticReport {
     pub tool: String,
@@ -194,6 +253,7 @@ pub struct DiagnosticReport {
     pub selinux: SelinuxState,
     pub processes: ProcessObserverResult,
     pub libraries: Vec<LibraryInventoryItem>,
+    pub maps_scan_metadata: Option<MapsScanMetadata>,
     pub checks: Vec<DiagnosticCheck>,
     pub summary: ReportSummary,
 }

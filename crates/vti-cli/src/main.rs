@@ -49,8 +49,8 @@ enum Commands {
         /// Batas maksimum proses yang dibaca
         #[arg(long, default_value_t = 256)]
         max_procs: usize,
-        /// Batas maksimum baris mapping per proses
-        #[arg(long, default_value_t = 512)]
+        /// Batas keras maksimum baris mapping per proses (adaptive safety cap)
+        #[arg(long, default_value_t = 65536)]
         max_maps: usize,
         /// Simpan output ke berkas tujuan
         #[arg(long)]
@@ -72,8 +72,8 @@ enum Commands {
         /// Filter nama paket/proses opsional
         #[arg(long)]
         target_pkg: Option<String>,
-        /// Batas baris mapping per proses
-        #[arg(long, default_value_t = 512)]
+        /// Batas keras baris mapping per proses (adaptive safety cap)
+        #[arg(long, default_value_t = 65536)]
         max_maps: usize,
         /// Output dalam format JSON
         #[arg(long)]
@@ -130,8 +130,14 @@ fn main() {
                 );
                 println!("  API Level : {}", env_info.android_api_level);
                 println!("  Release   : {}", env_info.android_release);
-                println!("  Model     : {} {}", env_info.device_manufacturer, env_info.device_model);
-                println!("  ABI/Arch  : {} / {}", env_info.abi, env_info.cpu_architecture);
+                println!(
+                    "  Model     : {} {}",
+                    env_info.device_manufacturer, env_info.device_model
+                );
+                println!(
+                    "  ABI/Arch  : {} / {}",
+                    env_info.abi, env_info.cpu_architecture
+                );
                 println!("  Kernel    : {}", env_info.kernel_version);
             }
         }
@@ -151,7 +157,8 @@ fn main() {
                     PermissionMode::Standard
                 },
                 max_procs: max_procs.clamp(1, 4096),
-                max_maps: max_maps.clamp(1, 16384),
+                initial_scan_limit: 1024,
+                max_maps: max_maps.clamp(128, 262144),
                 target_package: target_pkg,
             };
             let report = match run_audit(&cfg, &cancel) {
@@ -201,7 +208,9 @@ fn main() {
                     println!(
                         "  PID {:>6} | UID {:>5} | {}",
                         p.pid,
-                        p.uid.map(|u| u.to_string()).unwrap_or_else(|| "?".to_string()),
+                        p.uid
+                            .map(|u| u.to_string())
+                            .unwrap_or_else(|| "?".to_string()),
                         p.name
                     );
                 }
@@ -219,9 +228,10 @@ fn main() {
                     process::exit(1);
                 }
             };
-            let (inv, check) = match libraries::collect(
+            let (inv, meta, check) = match libraries::collect(
                 &proc_res,
-                max_maps.clamp(1, 16384),
+                1024,
+                max_maps.clamp(128, 262144),
                 target_pkg.as_deref(),
                 &cancel,
             ) {
@@ -236,16 +246,27 @@ fn main() {
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
                         "check": check,
+                        "maps_scan_metadata": meta,
                         "libraries": inv
                     }))
                     .unwrap_or_else(|_| "{}".to_string())
                 );
             } else {
                 println!("[{}] {}", check.status.as_str(), check.summary);
+                if let Some(m) = meta {
+                    println!(
+                        "  Kelengkapan: {} (baris={}, batas={}, terpotong={})",
+                        m.completion.as_str(),
+                        m.scanned_lines,
+                        m.scan_limit,
+                        m.truncated
+                    );
+                }
                 for item in &inv {
                     println!(
-                        "  - {:20} | {:?} | {}",
+                        "  - {:20} | {:10} | {:?} | {}",
                         item.name,
+                        item.classification.as_str(),
                         item.load_status,
                         item.path.as_deref().unwrap_or("-")
                     );

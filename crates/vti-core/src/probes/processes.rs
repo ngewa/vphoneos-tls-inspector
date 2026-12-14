@@ -75,8 +75,7 @@ pub fn collect(
         let name = match (cmd_res, comm_res) {
             (Ok(cmd), _) if parse_cmdline(&cmd).is_some() => parse_cmdline(&cmd).unwrap(),
             (_, Ok(comm)) if !comm.trim().is_empty() => comm.trim().to_string(),
-            (Err(VtiError::PermissionDenied(_)), _)
-            | (_, Err(VtiError::PermissionDenied(_))) => {
+            (Err(VtiError::PermissionDenied(_)), _) | (_, Err(VtiError::PermissionDenied(_))) => {
                 permission_denied_count += 1;
                 continue;
             }
@@ -141,7 +140,10 @@ pub fn collect(
     };
 
     let mut evidence = BTreeMap::new();
-    evidence.insert("total_pid_dirs_seen".to_string(), json!(total_pid_dirs_seen));
+    evidence.insert(
+        "total_pid_dirs_seen".to_string(),
+        json!(total_pid_dirs_seen),
+    );
     evidence.insert("accessible_count".to_string(), json!(accessible_count));
     evidence.insert(
         "permission_denied_count".to_string(),
