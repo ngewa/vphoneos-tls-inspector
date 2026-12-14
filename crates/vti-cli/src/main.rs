@@ -6,7 +6,7 @@ use std::process;
 use clap::{Parser, Subcommand, ValueEnum};
 use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME, TOOL_VERSION};
 use vti_core::models::{default_target_libraries, PermissionMode, ScanConfig};
-use vti_core::probes::{environment, libraries, processes};
+use vti_core::probes::{environment, libraries, native_analysis, processes};
 use vti_core::sys::CancelToken;
 
 #[derive(Parser)]
@@ -55,6 +55,9 @@ enum Commands {
         /// Batas keras maksimum baris mapping per proses (adaptive safety cap)
         #[arg(long, default_value_t = 65536)]
         max_maps: usize,
+        /// Perkaya setiap library LOADED dengan analisis ELF detail (header, soname, needed, symbol table, versi)
+        #[arg(long)]
+        detailed: bool,
         /// Simpan output ke berkas tujuan
         #[arg(long)]
         out: Option<String>,
@@ -81,6 +84,9 @@ enum Commands {
         /// Batas keras baris mapping per proses (adaptive safety cap)
         #[arg(long, default_value_t = 65536)]
         max_maps: usize,
+        /// Perkaya setiap library LOADED dengan analisis ELF detail (header, soname, needed, symbol table, versi)
+        #[arg(long)]
+        detailed: bool,
         /// Output dalam format JSON
         #[arg(long)]
         json: bool,
@@ -100,6 +106,9 @@ enum Commands {
         /// Daftar library .so target opsional (dapat diulang, default 5 library target)
         #[arg(long = "lib", value_name = "SO_NAME")]
         lib: Vec<String>,
+        /// Perkaya setiap library LOADED dengan analisis ELF detail (header, soname, needed, symbol table, versi)
+        #[arg(long)]
+        detailed: bool,
     },
 }
 
@@ -158,6 +167,7 @@ fn main() {
             lib,
             max_procs,
             max_maps,
+            detailed,
             out,
         } => {
             let cfg = ScanConfig {
@@ -175,6 +185,7 @@ fn main() {
                 } else {
                     lib
                 },
+                detailed_native_analysis: detailed,
             };
             let report = match run_audit(&cfg, &cancel) {
                 Ok(r) => r,
@@ -235,6 +246,7 @@ fn main() {
             target_pkg,
             lib,
             max_maps,
+            detailed,
             json,
         } => {
             let (proc_res, _) = match processes::collect(256, &cancel) {
@@ -249,7 +261,7 @@ fn main() {
             } else {
                 lib
             };
-            let (inv, meta, check) = match libraries::collect_with_targets(
+            let (mut inv, meta, check) = match libraries::collect_with_targets(
                 &proc_res,
                 1024,
                 max_maps.clamp(128, 262144),
@@ -263,6 +275,9 @@ fn main() {
                     process::exit(1);
                 }
             };
+            if detailed {
+                native_analysis::enrich_inventory_with_native_analysis(&mut inv);
+            }
             if json {
                 println!(
                     "{}",
@@ -294,6 +309,27 @@ fn main() {
                         item.mapping_count,
                         item.path.as_deref().unwrap_or("-")
                     );
+                    if let Some(ref a) = item.native_analysis {
+                        println!(
+                            "      detail: {} / {} | pie={} | size={}B | soname={} | dynsym={} (sampel={}) | needed=[{}]",
+                            a.elf_class,
+                            a.machine,
+                            a.is_pie,
+                            a.file_size_bytes,
+                            a.soname.as_deref().unwrap_or("-"),
+                            a.dynsym_count,
+                            a.exported_symbols_sample.len(),
+                            a.needed_libraries.join(", ")
+                        );
+                        println!(
+                            "      stack_hint={} | versi={} | bukti={}",
+                            a.network_stack_hint
+                                .map(|h| h.as_str())
+                                .unwrap_or("TIDAK_TERIDENTIFIKASI"),
+                            a.detected_version.as_deref().unwrap_or("-"),
+                            a.version_evidence.as_deref().unwrap_or("-")
+                        );
+                    }
                 }
             }
         }
@@ -302,6 +338,7 @@ fn main() {
             out,
             target_pkg,
             lib,
+            detailed,
         } => {
             let cfg = ScanConfig {
                 target_package: target_pkg,
@@ -310,6 +347,7 @@ fn main() {
                 } else {
                     lib
                 },
+                detailed_native_analysis: detailed,
                 ..ScanConfig::default()
             };
             let report = match run_audit(&cfg, &cancel) {
