@@ -183,6 +183,14 @@ pub fn analyze_so_bytes(bytes: &[u8]) -> Result<NativeLibraryAnalysis, VtiError>
     let chromium_version = find_prefixed_version(bytes, b"Chrome/");
     let boringssl_marker = find_string_marker(bytes, b"BoringSSL");
 
+    let has_boringssl_sym = tls_symbols_detected
+        .iter()
+        .any(|s| s == "SSL_CTX_set_custom_verify" || s == "SSL_set_custom_verify");
+    let has_boringssl_soname = soname
+        .as_deref()
+        .map(|s| s.to_ascii_lowercase().contains("boringssl"))
+        .unwrap_or(false);
+
     let (detected_version, version_evidence, network_stack_hint) = if let Some(v) = cronet_version {
         (
             Some(v.clone()),
@@ -202,6 +210,12 @@ pub fn analyze_so_bytes(bytes: &[u8]) -> Result<NativeLibraryAnalysis, VtiError>
         (
             None,
             Some(format!("String tertanam \"{}\" ditemukan", marker)),
+            Some(NetworkStackHint::Boringssl),
+        )
+    } else if has_boringssl_sym || has_boringssl_soname {
+        (
+            None,
+            Some("Simbol/SONAME khas BoringSSL terdeteksi (mis. SSL_CTX_set_custom_verify)".to_string()),
             Some(NetworkStackHint::Boringssl),
         )
     } else {

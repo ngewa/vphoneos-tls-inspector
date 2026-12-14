@@ -3,6 +3,8 @@ package com.vphoneos.tlsinspector
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
@@ -10,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -134,6 +137,12 @@ fun InspectorApp(vm: InspectorViewModel) {
                     },
                     onCopyMarkdown = {
                         vm.reportMarkdown?.let { copyToClipboard(context, "Laporan Markdown", it) }
+                    },
+                    onShareMarkdown = {
+                        vm.reportMarkdown?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (Markdown)", it) }
+                    },
+                    onShareJson = {
+                        vm.reportJson?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (JSON)", it) }
                     }
                 )
                 ScreenTab.Settings -> SettingsScreen(vm)
@@ -319,6 +328,9 @@ fun ProcessesScreen(vm: InspectorViewModel) {
 fun LibrariesScreen(vm: InspectorViewModel) {
     val libs = vm.parsedReport?.optJSONArray("libraries")
     val meta = vm.parsedReport?.optJSONObject("maps_scan_metadata")
+    var selectedFilter by remember { mutableStateOf("Semua") }
+    val filterOptions = listOf("Semua", "LOADED", "Cronet/TLS", "Anti-Tamper")
+
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text("Inventaris Library Native", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -348,16 +360,43 @@ fun LibrariesScreen(vm: InspectorViewModel) {
                     style = MaterialTheme.typography.bodySmall
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                filterOptions.forEach { option ->
+                    FilterChip(
+                        selected = selectedFilter == option,
+                        onClick = { selectedFilter = option },
+                        label = { Text(option) }
+                    )
+                }
+            }
         }
         if (libs == null) {
             if (!vm.isScanning) {
                 item { Text("Belum ada data inventaris library. Jalankan pemindaian terlebih dahulu.") }
             }
-        } else if (libs.length() == 0) {
-            item { Text("Tidak ada library target pada hasil pemindaian ini.") }
         } else {
-            items(libs.length()) { idx ->
+            val filtered = mutableListOf<JSONObject>()
+            for (idx in 0 until libs.length()) {
                 val item = libs.getJSONObject(idx)
+                val name = (item.optNonNullString("name") ?: "").lowercase()
+                val cls = item.optNonNullString("classification") ?: ""
+                val include = when (selectedFilter) {
+                    "LOADED" -> cls == "LOADED"
+                    "Cronet/TLS" -> name.contains("cronet") || name.contains("boringssl") || name.startsWith("libssl") || name.startsWith("libcrypto") || name.contains("ttcrypto")
+                    "Anti-Tamper" -> name.contains("metasec") || name.contains("pglarmor") || name.contains("ttmverify") || name.contains("frida")
+                    else -> true
+                }
+                if (include) filtered.add(item)
+            }
+            if (filtered.isEmpty()) {
+                item { Text("Tidak ada library untuk filter \"$selectedFilter\".") }
+            } else {
+                items(filtered.size) { idx ->
+                    val item = filtered[idx]
                 val name = item.optNonNullString("name") ?: "Tidak diketahui"
                 val cls = item.optNonNullString("classification")
                     ?: item.optNonNullString("load_status")
@@ -503,7 +542,9 @@ fun ReportsScreen(
     onExportJson: () -> Unit,
     onExportMarkdown: () -> Unit,
     onCopyJson: () -> Unit,
-    onCopyMarkdown: () -> Unit
+    onCopyMarkdown: () -> Unit,
+    onShareMarkdown: () -> Unit,
+    onShareJson: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Laporan Diagnostik", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -511,7 +552,10 @@ fun ReportsScreen(
             Button(onClick = onExportJson, enabled = vm.reportJson != null) { Text("Ekspor JSON") }
             OutlinedButton(onClick = onExportMarkdown, enabled = vm.reportMarkdown != null) { Text("Ekspor Markdown") }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             OutlinedButton(onClick = onCopyJson, enabled = vm.reportJson != null) {
                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -521,6 +565,16 @@ fun ReportsScreen(
                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Salin Markdown")
+            }
+            OutlinedButton(onClick = onShareMarkdown, enabled = vm.reportMarkdown != null) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Bagikan MD")
+            }
+            OutlinedButton(onClick = onShareJson, enabled = vm.reportJson != null) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Bagikan JSON")
             }
         }
         Surface(
@@ -545,6 +599,80 @@ fun ReportsScreen(
 
 @Composable
 fun SettingsScreen(vm: InspectorViewModel) {
+    val context = LocalContext.current
+    var showAppPicker by remember { mutableStateOf(false) }
+    var appQuery by remember { mutableStateOf("") }
+
+    if (showAppPicker) {
+        val installedApps = remember(context) {
+            val pm = context.packageManager
+            pm.getInstalledApplications(0)
+                .map { app ->
+                    val label = pm.getApplicationLabel(app).toString()
+                    val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                    Triple(label, app.packageName, isSystem)
+                }
+                .sortedWith(compareBy<Triple<String, String, Boolean>> { it.third }.thenBy { it.first.lowercase() })
+        }
+        val filteredApps = installedApps.filter { (label, pkg, _) ->
+            appQuery.isBlank() || label.contains(appQuery, ignoreCase = true) || pkg.contains(appQuery, ignoreCase = true)
+        }
+        AlertDialog(
+            onDismissRequest = { showAppPicker = false },
+            title = { Text("Pilih Aplikasi Target") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = appQuery,
+                        onValueChange = { appQuery = it },
+                        label = { Text("Cari nama / package") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                        items(filteredApps.size) { idx ->
+                            val (label, pkg, isSystem) = filteredApps[idx]
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        vm.updateTargetPackageFilter(pkg)
+                                        showAppPicker = false
+                                    }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = if (isSystem) "$label (Sistem)" else label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = pkg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.updateTargetPackageFilter("")
+                    showAppPicker = false
+                }) { Text("Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAppPicker = false }) { Text("Tutup") }
+            }
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Pengaturan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -561,6 +689,18 @@ fun SettingsScreen(vm: InspectorViewModel) {
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { showAppPicker = true }) {
+                Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Pilih Aplikasi")
+            }
+            if (vm.targetPackageFilter.isNotBlank()) {
+                TextButton(onClick = { vm.updateTargetPackageFilter("") }) {
+                    Text("Kosongkan")
+                }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Text("Tema Gelap")
             Switch(
@@ -590,6 +730,15 @@ private fun copyToClipboard(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
     Toast.makeText(context, "$label disalin ke clipboard", Toast.LENGTH_SHORT).show()
+}
+
+private fun shareText(context: Context, subject: String, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, subject))
 }
 
 /**

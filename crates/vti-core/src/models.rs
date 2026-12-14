@@ -420,6 +420,7 @@ pub fn default_target_libraries() -> Vec<String> {
     vec![
         "libsscronet.so".to_string(),
         "libttboringssl.so".to_string(),
+        "libttcrypto.so".to_string(),
         "libcronet.so".to_string(),
         "libboringssl.so".to_string(),
         "libssl.so".to_string(),

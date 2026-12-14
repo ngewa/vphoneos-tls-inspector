@@ -66,7 +66,7 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
     }
 
     cancel.check()?;
-    let (frida_info, c_frida) = frida::collect(&proc_res, &lib_inv);
+    let (frida_info, c_frida) = frida::collect(&proc_res, &lib_inv, config.permission_mode);
 
     let checks = vec![c_env, c_root, c_selinux, c_proc, c_libs, c_frida];
     let summary = aggregate_summary(&checks);

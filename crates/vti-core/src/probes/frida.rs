@@ -9,9 +9,9 @@ use std::path::Path;
 
 use crate::models::{
     Confidence, DiagnosticCheck, FridaEnvironmentInfo, LibraryClassification, LibraryInventoryItem,
-    ProcessObserverResult, Verdict,
+    PermissionMode, ProcessObserverResult, Verdict,
 };
-use crate::sys::now_epoch_secs;
+use crate::sys::{now_epoch_secs, run_readonly_cmd};
 
 /// Port default `frida-server` (27042) dan port sekunder umum (27043).
 const FRIDA_PORTS: &[u16] = &[27042, 27043];
@@ -52,6 +52,7 @@ fn is_frida_name(name: &str) -> bool {
 pub fn collect(
     procs: &ProcessObserverResult,
     libs: &[LibraryInventoryItem],
+    permission_mode: PermissionMode,
 ) -> (FridaEnvironmentInfo, DiagnosticCheck) {
     let mut suspicious_processes: Vec<String> = procs
         .processes
@@ -84,6 +85,17 @@ pub fn collect(
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => {
+                if permission_mode == PermissionMode::Elevated {
+                    let cmd = format!("cat {} 2>/dev/null", tcp_path);
+                    if let Ok(content) = run_readonly_cmd("su", &["-c", &cmd]) {
+                        for p in parse_proc_net_tcp_for_frida_ports(&content) {
+                            if !listening_ports.contains(&p) {
+                                listening_ports.push(p);
+                            }
+                        }
+                        continue;
+                    }
+                }
                 permission_limitations.push(format!("{}: {}", tcp_path, e));
             }
         }
@@ -103,7 +115,21 @@ pub fn collect(
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => {
-            permission_limitations.push(format!("/data/local/tmp: {}", e));
+            if permission_mode == PermissionMode::Elevated {
+                if let Ok(out) = run_readonly_cmd("su", &["-c", "ls -1 /data/local/tmp 2>/dev/null"])
+                {
+                    for fname in out.lines().take(256) {
+                        let fname = fname.trim();
+                        if !fname.is_empty() && is_frida_name(fname) {
+                            tmp_artifacts.push(format!("/data/local/tmp/{}", fname));
+                        }
+                    }
+                } else {
+                    permission_limitations.push(format!("/data/local/tmp: {}", e));
+                }
+            } else {
+                permission_limitations.push(format!("/data/local/tmp: {}", e));
+            }
         }
     }
     tmp_artifacts.sort();
@@ -251,7 +277,7 @@ mod tests {
             native_analysis: None,
         }];
 
-        let (info, check) = collect(&procs, &libs);
+        let (info, check) = collect(&procs, &libs, PermissionMode::Standard);
         assert!(info.frida_detected);
         assert_eq!(info.suspicious_processes, vec!["frida-server (pid=4242)"]);
         assert_eq!(info.observed_libraries, vec!["libfrida-gadget.so"]);
