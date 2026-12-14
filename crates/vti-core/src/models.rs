@@ -95,6 +95,81 @@ pub struct EnvironmentInfo {
     pub process_architecture: String,
 }
 
+/// Status penemuan proses target yang deterministik (Phase 2B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ProcessDiscoveryStatus {
+    ProcessFound,
+    ProcessNotFound,
+    ProcessDisappeared,
+    ProcessDiscoveryDenied,
+    ProcessIdentityMismatch,
+    ProcessIdentityUnknown,
+}
+
+impl ProcessDiscoveryStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ProcessDiscoveryStatus::ProcessFound => "PROCESS_FOUND",
+            ProcessDiscoveryStatus::ProcessNotFound => "PROCESS_NOT_FOUND",
+            ProcessDiscoveryStatus::ProcessDisappeared => "PROCESS_DISAPPEARED",
+            ProcessDiscoveryStatus::ProcessDiscoveryDenied => "PROCESS_DISCOVERY_DENIED",
+            ProcessDiscoveryStatus::ProcessIdentityMismatch => "PROCESS_IDENTITY_MISMATCH",
+            ProcessDiscoveryStatus::ProcessIdentityUnknown => "PROCESS_IDENTITY_UNKNOWN",
+        }
+    }
+}
+
+/// Status akses observer yang sadar-izin (Phase 2B) — tidak pernah meruntuhkan kegagalan menjadi hasil kosong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObserverAccessStatus {
+    #[default]
+    AccessGranted,
+    AccessDenied,
+    FileNotFound,
+    ProcessDisappeared,
+    InvalidData,
+    UnknownError,
+}
+
+impl ObserverAccessStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ObserverAccessStatus::AccessGranted => "ACCESS_GRANTED",
+            ObserverAccessStatus::AccessDenied => "ACCESS_DENIED",
+            ObserverAccessStatus::FileNotFound => "FILE_NOT_FOUND",
+            ObserverAccessStatus::ProcessDisappeared => "PROCESS_DISAPPEARED",
+            ObserverAccessStatus::InvalidData => "INVALID_DATA",
+            ObserverAccessStatus::UnknownError => "UNKNOWN_ERROR",
+        }
+    }
+}
+
+/// Status kapabilitas root yang memisahkan keberadaan biner `su` dari izin eksekusi (Phase 2B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RootCapabilityStatus {
+    RootBinaryPresent,
+    RootBinaryAbsent,
+    RootCommandSucceeded,
+    RootCommandRejected,
+    #[default]
+    RootCapabilityUnknown,
+}
+
+impl RootCapabilityStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RootCapabilityStatus::RootBinaryPresent => "ROOT_BINARY_PRESENT",
+            RootCapabilityStatus::RootBinaryAbsent => "ROOT_BINARY_ABSENT",
+            RootCapabilityStatus::RootCommandSucceeded => "ROOT_COMMAND_SUCCEEDED",
+            RootCapabilityStatus::RootCommandRejected => "ROOT_COMMAND_REJECTED",
+            RootCapabilityStatus::RootCapabilityUnknown => "ROOT_CAPABILITY_UNKNOWN",
+        }
+    }
+}
+
 /// Informasi status root read-only.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RootInfo {
@@ -103,6 +178,8 @@ pub struct RootInfo {
     pub effective_uid: Option<u32>,
     pub su_paths_found: Vec<String>,
     pub privileged_readonly_possible: bool,
+    #[serde(default)]
+    pub capability_status: RootCapabilityStatus,
 }
 
 /// Metadata satu proses yang terobservasi.
@@ -112,6 +189,10 @@ pub struct ProcessEntry {
     pub name: String,
     pub uid: Option<u32>,
     pub accessible: bool,
+    #[serde(default)]
+    pub start_time_ticks: Option<u64>,
+    #[serde(default)]
+    pub access_status: ObserverAccessStatus,
 }
 
 /// Ringkasan observasi proses.
@@ -120,6 +201,12 @@ pub struct ProcessObserverResult {
     pub total_pid_dirs_seen: usize,
     pub accessible_count: usize,
     pub permission_denied_count: usize,
+    #[serde(default)]
+    pub disappeared_count: usize,
+    #[serde(default)]
+    pub error_count: usize,
+    #[serde(default)]
+    pub discovery_status: Option<ProcessDiscoveryStatus>,
     pub processes: Vec<ProcessEntry>,
 }
 
@@ -167,7 +254,7 @@ impl ScanCompletion {
     }
 }
 
-/// Metadata kelengkapan pemindaian `/proc/<pid>/maps` (Phase 2A).
+/// Metadata kelengkapan pemindaian `/proc/<pid>/maps` (Phase 2A & 2B).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MapsScanMetadata {
     pub total_lines: Option<usize>,
@@ -177,6 +264,45 @@ pub struct MapsScanMetadata {
     pub completion: ScanCompletion,
     pub read_error: Option<String>,
     pub process_identity_verified: Option<bool>,
+    #[serde(default)]
+    pub pid_reused: Option<bool>,
+}
+
+/// Kategori bukti pemindaian library native yang eksplisit (Phase 2C).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum EvidenceCategory {
+    MappingObserved,
+    CompleteScanAbsence,
+    #[default]
+    PartialScan,
+    PermissionDenied,
+    ProcessIdentityUnverified,
+    InvalidMappingEntry,
+}
+
+impl EvidenceCategory {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EvidenceCategory::MappingObserved => "MAPPING_OBSERVED",
+            EvidenceCategory::CompleteScanAbsence => "COMPLETE_SCAN_ABSENCE",
+            EvidenceCategory::PartialScan => "PARTIAL_SCAN",
+            EvidenceCategory::PermissionDenied => "PERMISSION_DENIED",
+            EvidenceCategory::ProcessIdentityUnverified => "PROCESS_IDENTITY_UNVERIFIED",
+            EvidenceCategory::InvalidMappingEntry => "INVALID_MAPPING_ENTRY",
+        }
+    }
+}
+
+/// Atribusi bukti pemuatan library per proses (Phase 2C).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProcessLibraryAttribution {
+    pub pid: u32,
+    pub process_name: String,
+    pub mapping_count: usize,
+    pub paths: Vec<String>,
+    pub detected_abis: Vec<String>,
+    pub has_deleted_mapping: bool,
 }
 
 /// Item inventaris library native.
@@ -189,6 +315,20 @@ pub struct LibraryInventoryItem {
     pub observed_in_pids: Vec<u32>,
     pub sha256: Option<String>,
     pub note: Option<String>,
+    #[serde(default)]
+    pub evidence_category: EvidenceCategory,
+    #[serde(default)]
+    pub mapping_count: usize,
+    #[serde(default)]
+    pub observed_paths: Vec<String>,
+    #[serde(default)]
+    pub detected_abi: Option<String>,
+    #[serde(default)]
+    pub is_deleted_mapping: bool,
+    #[serde(default)]
+    pub process_attributions: Vec<ProcessLibraryAttribution>,
+    #[serde(default)]
+    pub confidence_explanation: Option<String>,
 }
 
 /// Satu hasil pemeriksaan diagnostik terstruktur.
@@ -216,7 +356,18 @@ pub struct ReportSummary {
     pub overall_verdict: String,
 }
 
-/// Konfigurasi pemindaian Phase 1 & Phase 2A.
+/// Daftar default library target read-only.
+pub fn default_target_libraries() -> Vec<String> {
+    vec![
+        "libsscronet.so".to_string(),
+        "libttboringssl.so".to_string(),
+        "libmetasec_ml.so".to_string(),
+        "libpglarmor.so".to_string(),
+        "libttmverify.so".to_string(),
+    ]
+}
+
+/// Konfigurasi pemindaian Phase 1, Phase 2A, Phase 2B, & Phase 2C.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanConfig {
     pub permission_mode: PermissionMode,
@@ -224,6 +375,8 @@ pub struct ScanConfig {
     pub initial_scan_limit: usize,
     pub max_maps: usize,
     pub target_package: Option<String>,
+    #[serde(default = "default_target_libraries")]
+    pub target_libraries: Vec<String>,
 }
 
 impl Default for ScanConfig {
@@ -234,6 +387,7 @@ impl Default for ScanConfig {
             initial_scan_limit: 1024,
             max_maps: 65_536,
             target_package: None,
+            target_libraries: default_target_libraries(),
         }
     }
 }

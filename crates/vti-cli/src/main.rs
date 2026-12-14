@@ -5,7 +5,7 @@ use std::process;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME, TOOL_VERSION};
-use vti_core::models::{PermissionMode, ScanConfig};
+use vti_core::models::{default_target_libraries, PermissionMode, ScanConfig};
 use vti_core::probes::{environment, libraries, processes};
 use vti_core::sys::CancelToken;
 
@@ -46,6 +46,9 @@ enum Commands {
         /// Filter paket/proses opsional untuk observasi mapping library
         #[arg(long)]
         target_pkg: Option<String>,
+        /// Daftar library .so target opsional (dapat diulang, default 5 library target)
+        #[arg(long = "lib", value_name = "SO_NAME")]
+        lib: Vec<String>,
         /// Batas maksimum proses yang dibaca
         #[arg(long, default_value_t = 256)]
         max_procs: usize,
@@ -72,6 +75,9 @@ enum Commands {
         /// Filter nama paket/proses opsional
         #[arg(long)]
         target_pkg: Option<String>,
+        /// Daftar library .so target opsional (dapat diulang, default 5 library target)
+        #[arg(long = "lib", value_name = "SO_NAME")]
+        lib: Vec<String>,
         /// Batas keras baris mapping per proses (adaptive safety cap)
         #[arg(long, default_value_t = 65536)]
         max_maps: usize,
@@ -91,6 +97,9 @@ enum Commands {
         /// Filter nama paket/proses opsional
         #[arg(long)]
         target_pkg: Option<String>,
+        /// Daftar library .so target opsional (dapat diulang, default 5 library target)
+        #[arg(long = "lib", value_name = "SO_NAME")]
+        lib: Vec<String>,
     },
 }
 
@@ -146,6 +155,7 @@ fn main() {
             markdown,
             elevated,
             target_pkg,
+            lib,
             max_procs,
             max_maps,
             out,
@@ -160,6 +170,11 @@ fn main() {
                 initial_scan_limit: 1024,
                 max_maps: max_maps.clamp(128, 262144),
                 target_package: target_pkg,
+                target_libraries: if lib.is_empty() {
+                    default_target_libraries()
+                } else {
+                    lib
+                },
             };
             let report = match run_audit(&cfg, &cancel) {
                 Ok(r) => r,
@@ -218,6 +233,7 @@ fn main() {
         }
         Commands::Libraries {
             target_pkg,
+            lib,
             max_maps,
             json,
         } => {
@@ -228,11 +244,17 @@ fn main() {
                     process::exit(1);
                 }
             };
-            let (inv, meta, check) = match libraries::collect(
+            let targets = if lib.is_empty() {
+                default_target_libraries()
+            } else {
+                lib
+            };
+            let (inv, meta, check) = match libraries::collect_with_targets(
                 &proc_res,
                 1024,
                 max_maps.clamp(128, 262144),
                 target_pkg.as_deref(),
+                &targets,
                 &cancel,
             ) {
                 Ok(v) => v,
@@ -264,10 +286,12 @@ fn main() {
                 }
                 for item in &inv {
                     println!(
-                        "  - {:20} | {:10} | {:?} | {}",
+                        "  - {:20} | {:10} | {:25} | abi={} | map={} | {}",
                         item.name,
                         item.classification.as_str(),
-                        item.load_status,
+                        item.evidence_category.as_str(),
+                        item.detected_abi.as_deref().unwrap_or("-"),
+                        item.mapping_count,
                         item.path.as_deref().unwrap_or("-")
                     );
                 }
@@ -277,9 +301,15 @@ fn main() {
             format,
             out,
             target_pkg,
+            lib,
         } => {
             let cfg = ScanConfig {
                 target_package: target_pkg,
+                target_libraries: if lib.is_empty() {
+                    default_target_libraries()
+                } else {
+                    lib
+                },
                 ..ScanConfig::default()
             };
             let report = match run_audit(&cfg, &cancel) {
@@ -315,11 +345,12 @@ fn write_or_print(content: &str, out_path: Option<&str>) {
 
 fn format_human_audit(report: &vti_core::models::DiagnosticReport) -> String {
     let mut out = format!(
-        "=== {} v{} ({}) ===\nMode: {:?} | SELinux: {}\n",
+        "=== {} v{} ({}) ===\nMode: {:?} | Root: {} | SELinux: {}\n",
         report.tool,
         report.version,
         report.phase,
         report.permission_mode,
+        report.root.capability_status.as_str(),
         report.selinux.as_str()
     );
     for c in &report.checks {

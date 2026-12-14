@@ -65,6 +65,28 @@ pub fn parse_df_k(raw: &str) -> (Option<u64>, Option<u64>) {
     (None, None)
 }
 
+/// Mem-parsing output `getprop` tanpa argumen (`[key]: [value]`) menjadi peta key-value.
+pub fn parse_getprop_all(raw: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix('[') else {
+            continue;
+        };
+        let Some((key, val_part)) = rest.split_once("]: [") else {
+            continue;
+        };
+        let Some(val) = val_part.strip_suffix(']') else {
+            continue;
+        };
+        let val_trimmed = val.trim();
+        if !key.is_empty() && !val_trimmed.is_empty() {
+            map.insert(key.to_string(), val_trimmed.to_string());
+        }
+    }
+    map
+}
+
 fn prop_or_unknown(key: &str) -> String {
     run_readonly_cmd("getprop", &[key])
         .ok()
@@ -73,15 +95,31 @@ fn prop_or_unknown(key: &str) -> String {
         .unwrap_or_else(|| "UNKNOWN".to_string())
 }
 
+fn lookup_prop(props: Option<&BTreeMap<String, String>>, key: &str) -> String {
+    match props {
+        Some(map) => map
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| "UNKNOWN".to_string()),
+        None => prop_or_unknown(key),
+    }
+}
+
 pub fn collect() -> (EnvironmentInfo, DiagnosticCheck) {
     let arch = std::env::consts::ARCH.to_string();
-    let api_level = prop_or_unknown("ro.build.version.sdk");
-    let release = prop_or_unknown("ro.build.version.release");
-    let manufacturer = prop_or_unknown("ro.product.manufacturer");
-    let model = prop_or_unknown("ro.product.model");
-    let fingerprint = prop_or_unknown("ro.build.fingerprint");
-    let abi = prop_or_unknown("ro.product.cpu.abi");
-    let abi_list = prop_or_unknown("ro.product.cpu.abilist");
+    let all_props = run_readonly_cmd("getprop", &[])
+        .ok()
+        .map(|raw| parse_getprop_all(&raw))
+        .filter(|m| !m.is_empty());
+    let props_ref = all_props.as_ref();
+
+    let api_level = lookup_prop(props_ref, "ro.build.version.sdk");
+    let release = lookup_prop(props_ref, "ro.build.version.release");
+    let manufacturer = lookup_prop(props_ref, "ro.product.manufacturer");
+    let model = lookup_prop(props_ref, "ro.product.model");
+    let fingerprint = lookup_prop(props_ref, "ro.build.fingerprint");
+    let abi = lookup_prop(props_ref, "ro.product.cpu.abi");
+    let abi_list = lookup_prop(props_ref, "ro.product.cpu.abilist");
 
     let kernel_version = read_file_bounded(Path::new("/proc/version"), 1024)
         .ok()
@@ -197,5 +235,25 @@ mod tests {
         let df =
             "Filesystem 1K-blocks Used Available Use% Mounted\n/dev/dm-0 1000 400 600 40% /data\n";
         assert_eq!(parse_df_k(df), (Some(1000), Some(600)));
+
+        let getprop_out = "[ro.build.version.sdk]: [31]\n\
+                           [ro.build.version.release]: [12]\n\
+                           [ro.product.model]: [VPhoneOS [arm64]]\n\
+                           [ro.empty.prop]: []\n\
+                           malformed_line\n";
+        let parsed = parse_getprop_all(getprop_out);
+        assert_eq!(
+            parsed.get("ro.build.version.sdk").map(String::as_str),
+            Some("31")
+        );
+        assert_eq!(
+            parsed.get("ro.build.version.release").map(String::as_str),
+            Some("12")
+        );
+        assert_eq!(
+            parsed.get("ro.product.model").map(String::as_str),
+            Some("VPhoneOS [arm64]")
+        );
+        assert!(!parsed.contains_key("ro.empty.prop"));
     }
 }

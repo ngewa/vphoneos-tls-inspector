@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vphoneos.tlsinspector.ui.InspectorViewModel
@@ -147,13 +148,13 @@ fun DashboardScreen(vm: InspectorViewModel) {
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("Android", env?.optString("android_release", "Belum dipindai") ?: "Belum dipindai", Modifier.weight(1f))
-                MetricCard("ABI", env?.optString("abi", "-") ?: "-", Modifier.weight(1f))
+                MetricCard("Android", env?.optNonNullString("android_release") ?: "Belum dipindai", Modifier.weight(1f))
+                MetricCard("ABI", env?.optNonNullString("abi") ?: "—", Modifier.weight(1f))
             }
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("SELinux", report?.optString("selinux", "-") ?: "-", Modifier.weight(1f))
+                MetricCard("SELinux", report?.optNonNullString("selinux") ?: "—", Modifier.weight(1f))
                 MetricCard(
                     "Mode Root",
                     if (root?.optBoolean("privileged_readonly_possible", false) == true) "TERSEDIA (RO)" else "STANDARD",
@@ -164,7 +165,7 @@ fun DashboardScreen(vm: InspectorViewModel) {
         item {
             StatusCard(
                 "Overall Verdict",
-                summary?.optString("overall_verdict", "Belum ada pemindaian") ?: "Belum ada pemindaian"
+                summary?.optNonNullString("overall_verdict") ?: "Belum ada pemindaian"
             )
         }
         item {
@@ -190,19 +191,19 @@ fun EnvironmentScreen(vm: InspectorViewModel) {
             item { Text("Jalankan pemindaian untuk menampilkan data lingkungan nyata dari vti-core.") }
         } else {
             val fields = listOf(
-                "Android Release" to env.optString("android_release"),
-                "API Level" to env.optString("android_api_level"),
-                "Manufaktur" to env.optString("device_manufacturer"),
-                "Model" to env.optString("device_model"),
-                "Kernel" to env.optString("kernel_version"),
-                "CPU Arsitektur" to env.optString("cpu_architecture"),
-                "ABI" to env.optString("abi"),
-                "Core CPU" to env.opt("cpu_core_count")?.toString().orEmpty(),
-                "RAM Total (KiB)" to env.opt("mem_total_kib")?.toString().orEmpty(),
-                "RAM Tersedia (KiB)" to env.opt("mem_available_kib")?.toString().orEmpty()
+                "Android Release" to (env.optNonNullString("android_release") ?: "Tidak tersedia"),
+                "API Level" to (env.optNonNullString("android_api_level") ?: "Tidak tersedia"),
+                "Manufaktur" to (env.optNonNullString("device_manufacturer") ?: "Tidak tersedia"),
+                "Model" to (env.optNonNullString("device_model") ?: "Tidak tersedia"),
+                "Kernel" to (env.optNonNullString("kernel_version") ?: "Tidak tersedia"),
+                "CPU Arsitektur" to (env.optNonNullString("cpu_architecture") ?: "Tidak tersedia"),
+                "ABI" to (env.optNonNullString("abi") ?: "Tidak tersedia"),
+                "Core CPU" to if (env.isNull("cpu_core_count")) "Tidak tersedia" else env.opt("cpu_core_count")?.toString() ?: "Tidak tersedia",
+                "RAM Total (KiB)" to if (env.isNull("mem_total_kib")) "Tidak tersedia" else env.opt("mem_total_kib")?.toString() ?: "Tidak tersedia",
+                "RAM Tersedia (KiB)" to if (env.isNull("mem_available_kib")) "Tidak tersedia" else env.opt("mem_available_kib")?.toString() ?: "Tidak tersedia"
             )
             items(fields) { (k, v) ->
-                StatusCard(k, v.ifBlank { "UNKNOWN" })
+                StatusCard(k, v)
             }
         }
     }
@@ -232,7 +233,13 @@ fun ScanScreen(vm: InspectorViewModel) {
                 Text("Error: $it", color = MaterialTheme.colorScheme.error)
             }
         }
-        if (checks != null) {
+        if (checks == null) {
+            if (!vm.isScanning && vm.lastError == null) {
+                item { Text("Belum ada hasil pemeriksaan. Tekan Mulai untuk menjalankan audit read-only.") }
+            }
+        } else if (checks.length() == 0) {
+            item { Text("Tidak ada pemeriksaan diagnostik pada laporan ini.") }
+        } else {
             items(checks.length()) { idx ->
                 val c = checks.getJSONObject(idx)
                 ExpandableCheckCard(c)
@@ -248,19 +255,48 @@ fun ProcessesScreen(vm: InspectorViewModel) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text("Pengamat Proses (/proc)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (vm.isScanning) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            vm.lastError?.let {
+                Spacer(Modifier.height(6.dp))
+                Text("Error: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
             if (procObj != null) {
+                val disappeared = procObj.optInt("disappeared_count", 0)
+                val errors = procObj.optInt("error_count", 0)
                 Text(
-                    "Terbaca: ${procObj.optInt("accessible_count")} | Ditolak Izin: ${procObj.optInt("permission_denied_count")}",
+                    "Terbaca: ${procObj.optInt("accessible_count")} | Ditolak Izin: ${procObj.optInt("permission_denied_count")} | Hilang: $disappeared | Error: $errors",
                     style = MaterialTheme.typography.bodyMedium
                 )
+                procObj.optNonNullString("discovery_status")?.let { discoveryStatus ->
+                    Text(
+                        "Status Penemuan: $discoveryStatus",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
         if (list == null) {
-            item { Text("Belum ada data proses. Jalankan pemindaian terlebih dahulu.") }
+            if (!vm.isScanning) {
+                item { Text("Belum ada data proses. Jalankan pemindaian terlebih dahulu.") }
+            }
+        } else if (list.length() == 0) {
+            item { Text("Tidak ada proses yang terobservasi pada pemindaian ini.") }
         } else {
             items(list.length()) { idx ->
                 val p = list.getJSONObject(idx)
-                StatusCard("PID ${p.optInt("pid")} (UID ${p.opt("uid") ?: "?"})", p.optString("name"))
+                val uidText = if (p.isNull("uid")) "Tidak tersedia" else p.optInt("uid").toString()
+                val procName = p.optNonNullString("name") ?: "—"
+                val accessStatus = p.optNonNullString("access_status")
+                val body = if (accessStatus != null) {
+                    "$procName\nStatus Akses: $accessStatus"
+                } else {
+                    procName
+                }
+                StatusCard("PID ${p.optInt("pid")} (UID $uidText)", body)
             }
         }
     }
@@ -273,23 +309,63 @@ fun LibrariesScreen(vm: InspectorViewModel) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text("Inventaris Library Native", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (vm.isScanning) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            vm.lastError?.let {
+                Spacer(Modifier.height(6.dp))
+                Text("Error: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
             if (meta != null) {
+                val completion = meta.optNonNullString("completion") ?: "Tidak tersedia"
+                val pidReused = if (meta.isNull("pid_reused")) null else meta.optBoolean("pid_reused")
+                val reuseSuffix = when (pidReused) {
+                    true -> " | PID Reused: Ya"
+                    false -> " | PID Reused: Tidak"
+                    null -> ""
+                }
                 Text(
-                    "Kelengkapan: ${meta.optString("completion")} | Baris: ${meta.optInt("scanned_lines")} | Batas: ${meta.optInt("scan_limit")}",
+                    "Kelengkapan: $completion | Baris: ${meta.optInt("scanned_lines")} | Batas: ${meta.optInt("scan_limit")}$reuseSuffix",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else if (vm.parsedReport != null) {
+                Text(
+                    "Metadata pemindaian maps: Tidak tersedia",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
         }
         if (libs == null) {
-            item { Text("Belum ada data inventaris library. Jalankan pemindaian terlebih dahulu.") }
+            if (!vm.isScanning) {
+                item { Text("Belum ada data inventaris library. Jalankan pemindaian terlebih dahulu.") }
+            }
+        } else if (libs.length() == 0) {
+            item { Text("Tidak ada library target pada hasil pemindaian ini.") }
         } else {
             items(libs.length()) { idx ->
                 val item = libs.getJSONObject(idx)
-                val cls = item.optString("classification", item.optString("load_status"))
-                StatusCard(
-                    "${item.optString("name")} — $cls",
-                    item.optString("path", item.optString("note", "-"))
-                )
+                val name = item.optNonNullString("name") ?: "Tidak diketahui"
+                val cls = item.optNonNullString("classification")
+                    ?: item.optNonNullString("load_status")
+                    ?: "UNKNOWN"
+                val clsLabel = when (cls) {
+                    "LOADED" -> "LOADED (Teramati)"
+                    "NOT_LOADED" -> "NOT_LOADED (Tidak ditemukan pada scan lengkap)"
+                    "UNKNOWN" -> "UNKNOWN (Bukti tidak lengkap)"
+                    else -> cls
+                }
+                val evidenceCat = item.optNonNullString("evidence_category")
+                val pathText = item.optNonNullString("path") ?: "—"
+                val noteText = item.optNonNullString("note")
+                val abiText = item.optNonNullString("detected_abi")
+                val details = buildString {
+                    append("Path: $pathText")
+                    if (evidenceCat != null) append("\nKategori Bukti: $evidenceCat")
+                    if (abiText != null) append(" | ABI: $abiText")
+                    if (noteText != null) append("\nCatatan: $noteText")
+                }
+                StatusCard("$name — $clsLabel", details)
             }
         }
     }
@@ -362,13 +438,27 @@ fun AboutScreen(vm: InspectorViewModel) {
     }
 }
 
+/**
+ * Mengambil string JSON secara aman tanpa menghasilkan literal "null" saat nilai JSON adalah null.
+ */
+private fun JSONObject.optNonNullString(key: String): String? {
+    if (isNull(key)) return null
+    val value = optString(key, "").trim()
+    return value.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+}
+
 @Composable
 fun StatusCard(title: String, value: String) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(2.dp))
-            Text(value, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 6,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -386,21 +476,35 @@ fun MetricCard(title: String, value: String, modifier: Modifier = Modifier) {
 @Composable
 fun ExpandableCheckCard(check: JSONObject) {
     var expanded by remember { mutableStateOf(false) }
+    val checkName = check.optNonNullString("check_name") ?: "Pemeriksaan"
+    val status = check.optNonNullString("status") ?: "UNKNOWN"
+    val summary = check.optNonNullString("summary") ?: "—"
+    val checkId = check.optNonNullString("check_id") ?: "—"
+    val confidence = check.optNonNullString("confidence") ?: "—"
+    val errorDetails = check.optNonNullString("error_details")
+
     Card(
         onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(check.optString("check_name"), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text(check.optString("status"), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text(checkName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(status, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(4.dp))
-            Text(check.optString("summary"), style = MaterialTheme.typography.bodySmall)
+            Text(summary, style = MaterialTheme.typography.bodySmall)
             if (expanded) {
                 Spacer(Modifier.height(8.dp))
+                val detailText = buildString {
+                    append("ID: $checkId | Keyakinan: $confidence")
+                    if (errorDetails != null) {
+                        append("\nDetail Error: $errorDetails")
+                    }
+                    append("\nBukti: ${check.optJSONObject("evidence")?.toString(2) ?: "{}"}")
+                }
                 Text(
-                    "ID: ${check.optString("check_id")} | Keyakinan: ${check.optString("confidence")}\nBukti: ${check.optJSONObject("evidence")?.toString(2) ?: "{}"}",
+                    detailText,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.labelSmall
                 )

@@ -52,11 +52,12 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
     let (proc_res, c_proc) = processes::collect(config.max_procs, cancel)?;
 
     cancel.check()?;
-    let (lib_inv, maps_meta, c_libs) = libraries::collect(
+    let (lib_inv, maps_meta, c_libs) = libraries::collect_with_targets(
         &proc_res,
         config.initial_scan_limit,
         config.max_maps,
         config.target_package.as_deref(),
+        &config.target_libraries,
         cancel,
     )?;
 
@@ -66,7 +67,7 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
     Ok(DiagnosticReport {
         tool: TOOL_NAME.to_string(),
         version: TOOL_VERSION.to_string(),
-        phase: "PHASE_2A_READ_ONLY".to_string(),
+        phase: "PHASE_2C_READ_ONLY".to_string(),
         mode: "read-only".to_string(),
         permission_mode: config.permission_mode,
         timestamp_epoch_secs: now_epoch_secs(),
@@ -164,6 +165,11 @@ pub fn report_to_markdown(report: &DiagnosticReport) -> String {
     );
     let _ = writeln!(out, "- **Kernel:** {}", e.kernel_version);
     let _ = writeln!(out, "- **SELinux:** `{}`", report.selinux.as_str());
+    let _ = writeln!(
+        out,
+        "- **Kapabilitas Root:** `{}`",
+        report.root.capability_status.as_str()
+    );
 
     let _ = writeln!(out);
     let _ = writeln!(out, "## Inventaris Library Target (Read-Only)");
@@ -181,9 +187,12 @@ pub fn report_to_markdown(report: &DiagnosticReport) -> String {
     }
     let _ = writeln!(
         out,
-        "| Library | Klasifikasi | Status Detail | Path | PID Terobservasi |"
+        "| Library | Klasifikasi | Kategori Bukti | Status Detail | ABI | Mapping | Path | PID Terobservasi |"
     );
-    let _ = writeln!(out, "| :--- | :--- | :--- | :--- | :--- |");
+    let _ = writeln!(
+        out,
+        "| :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- |"
+    );
     for lib in &report.libraries {
         let pids = if lib.observed_in_pids.is_empty() {
             "-".to_string()
@@ -196,10 +205,13 @@ pub fn report_to_markdown(report: &DiagnosticReport) -> String {
         };
         let _ = writeln!(
             out,
-            "| `{}` | **{}** | `{:?}` | `{}` | {} |",
+            "| `{}` | **{}** | `{}` | `{:?}` | `{}` | `{}` | `{}` | {} |",
             lib.name,
             lib.classification.as_str(),
+            lib.evidence_category.as_str(),
             lib.load_status,
+            lib.detected_abi.as_deref().unwrap_or("-"),
+            lib.mapping_count,
             lib.path.as_deref().unwrap_or("-"),
             pids
         );
@@ -211,9 +223,9 @@ pub fn report_to_markdown(report: &DiagnosticReport) -> String {
 mod tests {
     use super::*;
     use crate::models::{
-        Confidence, EnvironmentInfo, LibraryClassification, LibraryInventoryItem,
-        LibraryLoadStatus, MapsScanMetadata, PermissionMode, ProcessObserverResult, RootInfo,
-        ScanCompletion, SelinuxState,
+        Confidence, EnvironmentInfo, EvidenceCategory, LibraryClassification, LibraryInventoryItem,
+        LibraryLoadStatus, MapsScanMetadata, PermissionMode, ProcessDiscoveryStatus,
+        ProcessObserverResult, RootCapabilityStatus, RootInfo, ScanCompletion, SelinuxState,
     };
     use std::collections::BTreeMap;
 
@@ -275,12 +287,16 @@ mod tests {
                 effective_uid: Some(2000),
                 su_paths_found: vec![],
                 privileged_readonly_possible: false,
+                capability_status: RootCapabilityStatus::RootBinaryAbsent,
             },
             selinux: SelinuxState::Enforcing,
             processes: ProcessObserverResult {
                 total_pid_dirs_seen: 1,
                 accessible_count: 1,
                 permission_denied_count: 0,
+                disappeared_count: 0,
+                error_count: 0,
+                discovery_status: Some(ProcessDiscoveryStatus::ProcessFound),
                 processes: vec![],
             },
             libraries: vec![LibraryInventoryItem {
@@ -291,6 +307,15 @@ mod tests {
                 observed_in_pids: vec![13718],
                 sha256: None,
                 note: None,
+                evidence_category: EvidenceCategory::MappingObserved,
+                mapping_count: 3,
+                observed_paths: vec!["/data/app/libsscronet.so".to_string()],
+                detected_abi: Some("arm64-v8a".to_string()),
+                is_deleted_mapping: false,
+                process_attributions: Vec::new(),
+                confidence_explanation: Some(
+                    "Keyakinan TINGGI: 3 mapping terobservasi".to_string(),
+                ),
             }],
             maps_scan_metadata: Some(MapsScanMetadata {
                 total_lines: Some(5481),
@@ -300,6 +325,7 @@ mod tests {
                 completion: ScanCompletion::Eof,
                 read_error: None,
                 process_identity_verified: Some(true),
+                pid_reused: Some(false),
             }),
             checks,
             summary,
@@ -339,5 +365,224 @@ mod tests {
             crate::probes::libraries::classify_library_evidence(false, ScanCompletion::Eof, true);
         assert_eq!(std_cls, LibraryClassification::NotLoaded);
         assert_eq!(std_cls, elev_cls);
+    }
+
+    #[test]
+    fn test_phase_2d_regression_matrix_all_classifications() {
+        use crate::models::{default_target_libraries, ObserverAccessStatus};
+        use crate::probes::libraries::{
+            apply_pid_reuse_guard, classify_evidence_category, classify_library_evidence,
+            collect_with_targets, scan_maps_reader,
+        };
+        use crate::probes::processes::classify_process_discovery;
+        use crate::probes::root::classify_root_capability;
+        use std::io::{self, BufReader, Cursor, Read};
+
+        struct ErrReader(io::ErrorKind);
+        impl Read for ErrReader {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(self.0, "simulated"))
+            }
+        }
+
+        let cancel = CancelToken::new();
+
+        // 1. Active target: mapping observed -> LOADED / MAPPING_OBSERVED; absent at EOF -> NOT_LOADED / COMPLETE_SCAN_ABSENCE
+        let active_maps =
+            "70000000-70001000 r-xp 00000000 03:09 100 /data/app/lib/arm64/libsscronet.so\n\
+                           70001000-70002000 rw-p 00000000 03:09 100 /data/app/lib/arm64/libc.so\n";
+        let active_res = scan_maps_reader(
+            BufReader::new(Cursor::new(active_maps)),
+            64,
+            1024,
+            Some(true),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(active_res.metadata.completion, ScanCompletion::Eof);
+        assert_eq!(
+            classify_library_evidence(true, active_res.metadata.completion, true),
+            LibraryClassification::Loaded
+        );
+        assert_eq!(
+            classify_evidence_category(true, active_res.metadata.completion, true),
+            EvidenceCategory::MappingObserved
+        );
+        assert_eq!(
+            classify_library_evidence(false, active_res.metadata.completion, true),
+            LibraryClassification::NotLoaded
+        );
+        assert_eq!(
+            classify_evidence_category(false, active_res.metadata.completion, true),
+            EvidenceCategory::CompleteScanAbsence
+        );
+
+        // 2. Inactive target: PROCESS_NOT_FOUND -> UNKNOWN, maps_scan_metadata == None, no ReadError
+        let empty_procs = ProcessObserverResult {
+            total_pid_dirs_seen: 10,
+            accessible_count: 10,
+            permission_denied_count: 0,
+            disappeared_count: 0,
+            error_count: 0,
+            discovery_status: Some(ProcessDiscoveryStatus::ProcessNotFound),
+            processes: Vec::new(),
+        };
+        let (inv_inactive, meta_inactive, check_inactive) = collect_with_targets(
+            &empty_procs,
+            1024,
+            65536,
+            Some("com.worldance.drama.inactive_probe"),
+            &default_target_libraries(),
+            &cancel,
+        )
+        .unwrap();
+        assert!(meta_inactive.is_none());
+        assert_eq!(check_inactive.status, Verdict::Unknown);
+        assert!(check_inactive.error_details.is_none());
+        assert!(inv_inactive
+            .iter()
+            .all(|i| i.classification == LibraryClassification::Unknown
+                && i.evidence_category == EvidenceCategory::ProcessIdentityUnverified));
+
+        // 3. ACCESS_DENIED -> UNKNOWN / PERMISSION_DENIED
+        let denied_res = scan_maps_reader(
+            BufReader::new(ErrReader(io::ErrorKind::PermissionDenied)),
+            64,
+            1024,
+            Some(false),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            denied_res.metadata.completion,
+            ScanCompletion::PermissionDenied
+        );
+        assert_eq!(
+            classify_library_evidence(false, denied_res.metadata.completion, false),
+            LibraryClassification::Unknown
+        );
+        assert_eq!(
+            classify_evidence_category(false, denied_res.metadata.completion, false),
+            EvidenceCategory::PermissionDenied
+        );
+
+        // 4. PROCESS_DISAPPEARED & PID reuse -> UNKNOWN
+        let gone_res = scan_maps_reader(
+            BufReader::new(ErrReader(io::ErrorKind::NotFound)),
+            64,
+            1024,
+            Some(true),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            gone_res.metadata.completion,
+            ScanCompletion::ProcessDisappeared
+        );
+        assert_eq!(
+            classify_library_evidence(false, gone_res.metadata.completion, true),
+            LibraryClassification::Unknown
+        );
+        let reused_res =
+            apply_pid_reuse_guard(active_res, Some(true), ObserverAccessStatus::AccessGranted);
+        assert!(reused_res.so_paths.is_empty());
+        assert_eq!(
+            reused_res.metadata.completion,
+            ScanCompletion::ProcessDisappeared
+        );
+
+        // 5. Identity mismatch -> UNKNOWN / PROCESS_IDENTITY_UNVERIFIED
+        assert_eq!(
+            classify_process_discovery(
+                ObserverAccessStatus::AccessGranted,
+                Some("com.other.app"),
+                Some("com.worldance.drama"),
+                None,
+                None,
+                None,
+                None,
+            ),
+            ProcessDiscoveryStatus::ProcessIdentityMismatch
+        );
+        assert_eq!(
+            classify_library_evidence(false, ScanCompletion::Eof, false),
+            LibraryClassification::Unknown
+        );
+        assert_eq!(
+            classify_evidence_category(false, ScanCompletion::Eof, false),
+            EvidenceCategory::ProcessIdentityUnverified
+        );
+
+        // 6. Safety limit -> UNKNOWN / PARTIAL_SCAN
+        let mut many_lines = String::new();
+        for i in 0..40 {
+            let addr = 0x70000000usize + i * 0x1000;
+            many_lines.push_str(&format!(
+                "{:x}-{:x} rw-p 00000000 00:00 0 [anon:{}]\n",
+                addr,
+                addr + 0x1000,
+                i
+            ));
+        }
+        let cap_res = scan_maps_reader(
+            BufReader::new(Cursor::new(many_lines)),
+            8,
+            16,
+            Some(true),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(cap_res.metadata.completion, ScanCompletion::SafetyLimit);
+        assert!(cap_res.metadata.truncated);
+        assert_eq!(
+            classify_library_evidence(false, cap_res.metadata.completion, true),
+            LibraryClassification::Unknown
+        );
+        assert_eq!(
+            classify_evidence_category(false, cap_res.metadata.completion, true),
+            EvidenceCategory::PartialScan
+        );
+
+        // 7. Malformed mapping -> INVALID_DATA / UNKNOWN / INVALID_MAPPING_ENTRY
+        let bad_res = scan_maps_reader(
+            BufReader::new(Cursor::new("corrupt_line_1\ncorrupt_line_2\n")),
+            64,
+            1024,
+            Some(true),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(bad_res.metadata.completion, ScanCompletion::InvalidData);
+        assert_eq!(
+            classify_library_evidence(false, bad_res.metadata.completion, true),
+            LibraryClassification::Unknown
+        );
+        assert_eq!(
+            classify_evidence_category(false, bad_res.metadata.completion, true),
+            EvidenceCategory::InvalidMappingEntry
+        );
+
+        // 8. Standard vs Elevated non-corruption
+        let su = vec!["/system/bin/su".to_string()];
+        let (cap_std, ok_std, _) =
+            classify_root_capability(PermissionMode::Standard, Some(2000), &su, None);
+        let (cap_elev_ok, ok_elev, _) = classify_root_capability(
+            PermissionMode::Elevated,
+            Some(2000),
+            &su,
+            Some(Ok("0".to_string())),
+        );
+        let (cap_elev_rej, ok_rej, _) = classify_root_capability(
+            PermissionMode::Elevated,
+            Some(2000),
+            &su,
+            Some(Ok("2000".to_string())),
+        );
+        assert_eq!(cap_std, RootCapabilityStatus::RootBinaryPresent);
+        assert!(!ok_std);
+        assert_eq!(cap_elev_ok, RootCapabilityStatus::RootCommandSucceeded);
+        assert!(ok_elev);
+        assert_eq!(cap_elev_rej, RootCapabilityStatus::RootCommandRejected);
+        assert!(!ok_rej);
     }
 }
