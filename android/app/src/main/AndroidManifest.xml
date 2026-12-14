@@ -3,6 +3,8 @@
     <!-- Phase 1 bersifat read-only & offline; tidak memerlukan izin INTERNET atau modifikasi sistem -->
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="VPhoneOS TLS Inspector"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
