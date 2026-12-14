@@ -438,7 +438,7 @@ fun TlsStackScreen(vm: InspectorViewModel) {
 
             StatusCard(
                 title = "Deteksi Lingkungan Frida — ${if (detected) "TERDETEKSI" else "BERSIH"}",
-                body = buildString {
+                value = buildString {
                     append("Proses: ${joinArray(procs)}")
                     append("\nPort Listening (27042/27043): ${joinArray(ports)}")
                     append("\nLibrary Frida: ${joinArray(fridaLibs)}")
