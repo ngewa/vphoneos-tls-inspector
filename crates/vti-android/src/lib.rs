@@ -85,6 +85,7 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeRunAud
             PermissionMode::Standard
         },
         target_package: pkg_filter,
+        detailed_native_analysis: true,
         ..ScanConfig::default()
     };
 
@@ -121,6 +122,7 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeExport
             PermissionMode::Standard
         },
         target_package: pkg_filter,
+        detailed_native_analysis: true,
         ..ScanConfig::default()
     };
 

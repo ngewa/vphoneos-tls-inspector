@@ -40,6 +40,7 @@ enum class ScreenTab(val label: String) {
     Scan("Pemindaian"),
     Processes("Proses"),
     Libraries("Library"),
+    TlsStack("Cronet/SSL"),
     Reports("Laporan"),
     Settings("Pengaturan"),
     About("Tentang")
@@ -117,6 +118,7 @@ fun InspectorApp(vm: InspectorViewModel) {
                 ScreenTab.Scan -> ScanScreen(vm)
                 ScreenTab.Processes -> ProcessesScreen(vm)
                 ScreenTab.Libraries -> LibrariesScreen(vm)
+                ScreenTab.TlsStack -> TlsStackScreen(vm)
                 ScreenTab.Reports -> ReportsScreen(
                     vm = vm,
                     onExportJson = {
@@ -370,13 +372,126 @@ fun LibrariesScreen(vm: InspectorViewModel) {
                 val pathText = item.optNonNullString("path") ?: "—"
                 val noteText = item.optNonNullString("note")
                 val abiText = item.optNonNullString("detected_abi")
+                val native = item.optJSONObject("native_analysis")
+                val stackHint = native?.optNonNullString("network_stack_hint")
+                val detVer = native?.optNonNullString("detected_version")
+                val tlsSyms = native?.optJSONArray("tls_symbols_detected")
                 val details = buildString {
                     append("Path: $pathText")
                     if (evidenceCat != null) append("\nKategori Bukti: $evidenceCat")
                     if (abiText != null) append(" | ABI: $abiText")
+                    if (stackHint != null) append("\nStack: $stackHint")
+                    if (detVer != null) append(" | Versi: $detVer")
+                    if (tlsSyms != null && tlsSyms.length() > 0) {
+                        append("\nSimbol TLS: ${tlsSyms.length()} terdeteksi")
+                    }
                     if (noteText != null) append("\nCatatan: $noteText")
                 }
                 StatusCard("$name — $clsLabel", details)
+            }
+        }
+    }
+}
+
+@Composable
+fun TlsStackScreen(vm: InspectorViewModel) {
+    val report = vm.parsedReport
+    val libs = report?.optJSONArray("libraries")
+    val frida = report?.optJSONObject("frida")
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text(
+                "Analisis Cronet, BoringSSL & Frida",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            if (vm.isScanning) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            vm.lastError?.let {
+                Spacer(Modifier.height(6.dp))
+                Text("Error: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        if (report == null) {
+            if (!vm.isScanning) {
+                item { Text("Belum ada data pemindaian. Jalankan pemindaian pada tab Pemindaian.") }
+            }
+            return@LazyColumn
+        }
+
+        item {
+            val detected = frida?.optBoolean("frida_detected", false) ?: false
+            val procs = frida?.optJSONArray("suspicious_processes")
+            val ports = frida?.optJSONArray("listening_ports")
+            val fridaLibs = frida?.optJSONArray("observed_libraries")
+            val tmpArtifacts = frida?.optJSONArray("tmp_artifacts")
+            val limitations = frida?.optJSONArray("permission_limitations")
+
+            fun joinArray(arr: JSONArray?): String {
+                if (arr == null || arr.length() == 0) return "-"
+                return (0 until arr.length()).joinToString(", ") { arr.optString(it) }
+            }
+
+            StatusCard(
+                title = "Deteksi Lingkungan Frida — ${if (detected) "TERDETEKSI" else "BERSIH"}",
+                body = buildString {
+                    append("Proses: ${joinArray(procs)}")
+                    append("\nPort Listening (27042/27043): ${joinArray(ports)}")
+                    append("\nLibrary Frida: ${joinArray(fridaLibs)}")
+                    append("\nArtefak /data/local/tmp: ${joinArray(tmpArtifacts)}")
+                    if (limitations != null && limitations.length() > 0) {
+                        append("\nBatasan Izin: ${joinArray(limitations)}")
+                    }
+                }
+            )
+        }
+
+        val tlsItems = mutableListOf<JSONObject>()
+        if (libs != null) {
+            for (i in 0 until libs.length()) {
+                val item = libs.getJSONObject(i)
+                val name = item.optNonNullString("name")?.lowercase() ?: ""
+                val native = item.optJSONObject("native_analysis")
+                val hint = native?.optNonNullString("network_stack_hint")
+                if (name.contains("cronet") || name.contains("boringssl") || name.startsWith("libssl") || name.startsWith("libcrypto") || hint != null) {
+                    tlsItems.add(item)
+                }
+            }
+        }
+
+        if (tlsItems.isEmpty()) {
+            item { Text("Tidak ada library Cronet / BoringSSL / OpenSSL pada hasil pemindaian ini.") }
+        } else {
+            items(tlsItems.size) { idx ->
+                val item = tlsItems[idx]
+                val name = item.optNonNullString("name") ?: "Tidak diketahui"
+                val cls = item.optNonNullString("classification") ?: "UNKNOWN"
+                val native = item.optJSONObject("native_analysis")
+                val body = if (native == null) {
+                    "Status: $cls\nPath: ${item.optNonNullString("path") ?: "—"}\nAnalisis ELF belum tersedia."
+                } else {
+                    val symsArr = native.optJSONArray("tls_symbols_detected")
+                    val symsText = if (symsArr != null && symsArr.length() > 0) {
+                        (0 until symsArr.length()).joinToString(", ") { symsArr.optString(it) }
+                    } else {
+                        "—"
+                    }
+                    val neededArr = native.optJSONArray("needed_libraries")
+                    val neededCount = neededArr?.length() ?: 0
+                    buildString {
+                        append("Status: $cls | Stack: ${native.optNonNullString("network_stack_hint") ?: "—"}")
+                        append("\nVersi: ${native.optNonNullString("detected_version") ?: "—"}")
+                        append("\nBukti: ${native.optNonNullString("version_evidence") ?: "—"}")
+                        append("\nELF: ${native.optNonNullString("elf_class") ?: "?"} / ${native.optNonNullString("machine") ?: "?"} | SONAME: ${native.optNonNullString("soname") ?: "—"}")
+                        append("\nDT_NEEDED: $neededCount library | Simbol Dinamis: ${native.optInt("dynsym_count", 0)}")
+                        append("\nSimbol TLS/Pinning: $symsText")
+                    }
+                }
+                StatusCard("$name ($cls)", body)
             }
         }
     }

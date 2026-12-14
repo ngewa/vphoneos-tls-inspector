@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use crate::error::VtiError;
 use crate::models::{DiagnosticCheck, DiagnosticReport, ReportSummary, ScanConfig, Verdict};
-use crate::probes::{environment, libraries, native_analysis, processes, root, selinux};
+use crate::probes::{environment, frida, libraries, native_analysis, processes, root, selinux};
 use crate::sys::{now_epoch_secs, CancelToken};
 
 pub const TOOL_NAME: &str = "VPhoneOS TLS Inspector";
@@ -65,7 +65,10 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
         native_analysis::enrich_inventory_with_native_analysis(&mut lib_inv);
     }
 
-    let checks = vec![c_env, c_root, c_selinux, c_proc, c_libs];
+    cancel.check()?;
+    let (frida_info, c_frida) = frida::collect(&proc_res, &lib_inv);
+
+    let checks = vec![c_env, c_root, c_selinux, c_proc, c_libs, c_frida];
     let summary = aggregate_summary(&checks);
 
     Ok(DiagnosticReport {
@@ -82,6 +85,7 @@ pub fn run_audit(config: &ScanConfig, cancel: &CancelToken) -> Result<Diagnostic
         processes: proc_res,
         libraries: lib_inv,
         maps_scan_metadata: maps_meta,
+        frida: Some(frida_info),
         checks,
         summary,
     })
@@ -282,6 +286,38 @@ pub fn report_to_markdown(report: &DiagnosticReport) -> String {
                 "- **Bukti String Tertanam:** {}",
                 a.version_evidence.as_deref().unwrap_or("-")
             );
+            let _ = writeln!(
+                out,
+                "- **Simbol TLS/Pinning Terdeteksi:** {}",
+                if a.tls_symbols_detected.is_empty() {
+                    "-".to_string()
+                } else {
+                    a.tls_symbols_detected.join(", ")
+                }
+            );
+        }
+    }
+
+    if let Some(ref f) = report.frida {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "## Deteksi Lingkungan Frida (Read-Only)");
+        let _ = writeln!(
+            out,
+            "- **Frida Terdeteksi:** `{}`",
+            if f.frida_detected { "YA" } else { "TIDAK" }
+        );
+        if !f.suspicious_processes.is_empty() {
+            let _ = writeln!(out, "- **Proses:** {}", f.suspicious_processes.join(", "));
+        }
+        if !f.listening_ports.is_empty() {
+            let ports: Vec<String> = f.listening_ports.iter().map(|p| p.to_string()).collect();
+            let _ = writeln!(out, "- **Port Listening:** {}", ports.join(", "));
+        }
+        if !f.observed_libraries.is_empty() {
+            let _ = writeln!(out, "- **Library:** {}", f.observed_libraries.join(", "));
+        }
+        if !f.tmp_artifacts.is_empty() {
+            let _ = writeln!(out, "- **Artefak Tmp:** {}", f.tmp_artifacts.join(", "));
         }
     }
     out
@@ -396,6 +432,7 @@ mod tests {
                 process_identity_verified: Some(true),
                 pid_reused: Some(false),
             }),
+            frida: None,
             checks,
             summary,
         }

@@ -846,6 +846,66 @@ pub fn collect_with_targets(
         }
     }
 
+    // Jika memakai daftar target default, sertakan juga varian Cronet/BoringSSL/SSL/Frida yang
+    // terobservasi termuat di memori (mis. `libcronet.128.0.6613.84.so`, `libssl.so.3`, `frida-agent-64.so`).
+    let is_default_scan = target_libraries.is_empty()
+        || target_libraries == crate::models::default_target_libraries().as_slice();
+    if is_default_scan {
+        for (fname, agg) in &mapped_by_lib_name {
+            if effective_targets.iter().any(|t| t == fname) {
+                continue;
+            }
+            let lower = fname.to_ascii_lowercase();
+            let is_variant = lower.contains("cronet")
+                || lower.contains("boringssl")
+                || lower.starts_with("libssl")
+                || lower.starts_with("libcrypto")
+                || lower.contains("frida");
+            if !is_variant {
+                continue;
+            }
+            let sha = agg
+                .primary_path
+                .as_deref()
+                .filter(|_| !agg.has_deleted)
+                .and_then(|p| sha256_file_bounded(Path::new(p), 32 * 1024 * 1024).ok());
+            let detected_abi = if agg.detected_abis.is_empty() {
+                None
+            } else {
+                Some(
+                    agg.detected_abis
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+            };
+            let explanation = format!(
+                "Keyakinan TINGGI: {} mapping varian Cronet/TLS/Frida terobservasi pada {} proses ({})",
+                agg.mapping_count,
+                agg.pids.len(),
+                EvidenceCategory::MappingObserved.as_str()
+            );
+            inventory.push(LibraryInventoryItem {
+                name: fname.clone(),
+                path: agg.primary_path.clone(),
+                load_status: LibraryLoadStatus::MappingObserved,
+                classification: LibraryClassification::Loaded,
+                observed_in_pids: agg.pids.clone(),
+                sha256: sha,
+                note: Some("Varian library Cronet/BoringSSL/Frida terdeteksi dinamis".to_string()),
+                evidence_category: EvidenceCategory::MappingObserved,
+                mapping_count: agg.mapping_count,
+                observed_paths: agg.observed_paths.iter().cloned().collect(),
+                detected_abi,
+                is_deleted_mapping: agg.has_deleted,
+                process_attributions: agg.attributions.values().cloned().collect(),
+                confidence_explanation: Some(explanation),
+                native_analysis: None,
+            });
+        }
+    }
+
     let observed_targets = inventory
         .iter()
         .filter(|i| i.classification == LibraryClassification::Loaded)

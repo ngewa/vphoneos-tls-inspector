@@ -385,6 +385,9 @@ pub struct NativeLibraryAnalysis {
     pub version_evidence: Option<String>,
     /// Petunjuk stack jaringan/kripto (bukan klaim pasti) berdasarkan bukti string tertanam atau nama berkas.
     pub network_stack_hint: Option<NetworkStackHint>,
+    /// Daftar simbol TLS/Cronet/BoringSSL/pinning yang terdeteksi dari tabel simbol dinamis.
+    #[serde(default)]
+    pub tls_symbols_detected: Vec<String>,
 }
 
 /// Satu hasil pemeriksaan diagnostik terstruktur.
@@ -412,11 +415,17 @@ pub struct ReportSummary {
     pub overall_verdict: String,
 }
 
-/// Daftar default library target read-only.
+/// Daftar default library target read-only (Cronet, BoringSSL, OpenSSL, Frida, & anti-tamper).
 pub fn default_target_libraries() -> Vec<String> {
     vec![
         "libsscronet.so".to_string(),
         "libttboringssl.so".to_string(),
+        "libcronet.so".to_string(),
+        "libboringssl.so".to_string(),
+        "libssl.so".to_string(),
+        "libcrypto.so".to_string(),
+        "libfrida-gadget.so".to_string(),
+        "libfrida-agent.so".to_string(),
         "libmetasec_ml.so".to_string(),
         "libpglarmor.so".to_string(),
         "libttmverify.so".to_string(),
@@ -453,6 +462,17 @@ impl Default for ScanConfig {
     }
 }
 
+/// Informasi deteksi lingkungan Frida secara read-only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FridaEnvironmentInfo {
+    pub frida_detected: bool,
+    pub suspicious_processes: Vec<String>,
+    pub listening_ports: Vec<u16>,
+    pub observed_libraries: Vec<String>,
+    pub tmp_artifacts: Vec<String>,
+    pub permission_limitations: Vec<String>,
+}
+
 /// Laporan diagnostik lengkap.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiagnosticReport {
@@ -469,6 +489,8 @@ pub struct DiagnosticReport {
     pub processes: ProcessObserverResult,
     pub libraries: Vec<LibraryInventoryItem>,
     pub maps_scan_metadata: Option<MapsScanMetadata>,
+    #[serde(default)]
+    pub frida: Option<FridaEnvironmentInfo>,
     pub checks: Vec<DiagnosticCheck>,
     pub summary: ReportSummary,
 }

@@ -25,6 +25,25 @@ const MAX_SYMBOL_SAMPLE: usize = 64;
 /// Jumlah maksimum entri `DT_NEEDED` yang dilaporkan.
 const MAX_NEEDED_LIBS: usize = 64;
 
+/// Jumlah maksimum simbol TLS/Cronet/BoringSSL yang dilaporkan per library.
+const MAX_TLS_SYMBOLS: usize = 32;
+
+/// Memeriksa apakah nama simbol termasuk simbol Cronet, BoringSSL, atau verifikasi TLS/pinning.
+fn is_interesting_tls_symbol(name: &str) -> bool {
+    name.starts_with("Cronet_")
+        || name.starts_with("SSL_CTX_set_custom_verify")
+        || name.starts_with("SSL_set_custom_verify")
+        || name.starts_with("SSL_CTX_set_verify")
+        || name.starts_with("SSL_set_verify")
+        || name.starts_with("SSL_CTX_set_cert_verify_callback")
+        || name == "X509_verify_cert"
+        || name == "SSL_get_verify_result"
+        || name == "SSL_CTX_new"
+        || name == "SSL_do_handshake"
+        || name == "SSL_connect"
+        || name.starts_with("boringssl_")
+}
+
 /// Jarak maksimum byte yang dipindai setelah marker string ditemukan (mencegah pembacaan biner acak).
 const MAX_MARKER_LOOKAHEAD: usize = 64;
 
@@ -133,6 +152,17 @@ pub fn analyze_so_bytes(bytes: &[u8]) -> Result<NativeLibraryAnalysis, VtiError>
         .collect();
 
     let dynsym_count = elf.dynsyms.len();
+    let mut tls_symbols_detected: Vec<String> = elf
+        .dynsyms
+        .iter()
+        .filter_map(|sym| elf.dynstrtab.get_at(sym.st_name))
+        .filter(|s| !s.is_empty() && is_interesting_tls_symbol(s))
+        .map(|s| s.to_string())
+        .collect();
+    tls_symbols_detected.sort();
+    tls_symbols_detected.dedup();
+    tls_symbols_detected.truncate(MAX_TLS_SYMBOLS);
+
     let mut exported_symbols_sample: Vec<String> = elf
         .dynsyms
         .iter()
@@ -192,6 +222,7 @@ pub fn analyze_so_bytes(bytes: &[u8]) -> Result<NativeLibraryAnalysis, VtiError>
         detected_version,
         version_evidence,
         network_stack_hint,
+        tls_symbols_detected,
     })
 }
 
