@@ -3,8 +3,6 @@ name: Android Build (VPhoneOS TLS Inspector)
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
   pull_request:
 
 permissions:

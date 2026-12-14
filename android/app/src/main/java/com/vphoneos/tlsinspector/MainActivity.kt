@@ -1,7 +1,11 @@
 package com.vphoneos.tlsinspector
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -121,6 +126,12 @@ fun InspectorApp(vm: InspectorViewModel) {
                     onExportMarkdown = {
                         pendingExportContent = vm.reportMarkdown
                         exportLauncher.launch("vti_report.md")
+                    },
+                    onCopyJson = {
+                        vm.reportJson?.let { copyToClipboard(context, "Laporan JSON", it) }
+                    },
+                    onCopyMarkdown = {
+                        vm.reportMarkdown?.let { copyToClipboard(context, "Laporan Markdown", it) }
                     }
                 )
                 ScreenTab.Settings -> SettingsScreen(vm)
@@ -375,7 +386,9 @@ fun LibrariesScreen(vm: InspectorViewModel) {
 fun ReportsScreen(
     vm: InspectorViewModel,
     onExportJson: () -> Unit,
-    onExportMarkdown: () -> Unit
+    onExportMarkdown: () -> Unit,
+    onCopyJson: () -> Unit,
+    onCopyMarkdown: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Laporan Diagnostik", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -383,14 +396,31 @@ fun ReportsScreen(
             Button(onClick = onExportJson, enabled = vm.reportJson != null) { Text("Ekspor JSON") }
             OutlinedButton(onClick = onExportMarkdown, enabled = vm.reportMarkdown != null) { Text("Ekspor Markdown") }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onCopyJson, enabled = vm.reportJson != null) {
+                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Salin JSON")
+            }
+            OutlinedButton(onClick = onCopyMarkdown, enabled = vm.reportMarkdown != null) {
+                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Salin Markdown")
+            }
+        }
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
             color = MaterialTheme.colorScheme.surfaceVariant,
             shape = MaterialTheme.shapes.medium
         ) {
             Text(
                 text = vm.reportMarkdown ?: "Belum ada laporan. Jalankan pemindaian pada tab Dashboard atau Pemindaian.",
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.bodySmall
             )
@@ -407,11 +437,11 @@ fun SettingsScreen(vm: InspectorViewModel) {
                 Text("Mode Elevated (su read-only opsional)")
                 Text("Hanya dijalankan jika diaktifkan manual oleh pengguna", style = MaterialTheme.typography.bodySmall)
             }
-            Switch(checked = vm.elevatedMode, onCheckedChange = { vm.elevatedMode = it })
+            Switch(checked = vm.elevatedMode, onCheckedChange = { vm.setElevatedModeEnabled(it) })
         }
         OutlinedTextField(
             value = vm.targetPackageFilter,
-            onValueChange = { vm.targetPackageFilter = it },
+            onValueChange = { vm.updateTargetPackageFilter(it) },
             label = { Text("Filter Paket Target (opsional)") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
@@ -420,7 +450,7 @@ fun SettingsScreen(vm: InspectorViewModel) {
             Text("Tema Gelap")
             Switch(
                 checked = vm.darkThemeOverride ?: false,
-                onCheckedChange = { vm.darkThemeOverride = it }
+                onCheckedChange = { vm.setDarkThemeEnabled(it) }
             )
         }
     }
@@ -436,6 +466,15 @@ fun AboutScreen(vm: InspectorViewModel) {
             "100% Read-Only. Core diagnostik dijalankan di Rust (vti-core) melalui JNI (libvti_android.so). Tidak memodifikasi APK, library, maupun konfigurasi TLS."
         )
     }
+}
+
+/**
+ * Menyalin teks laporan ke clipboard sistem dan menampilkan konfirmasi singkat.
+ */
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, "$label disalin ke clipboard", Toast.LENGTH_SHORT).show()
 }
 
 /**
