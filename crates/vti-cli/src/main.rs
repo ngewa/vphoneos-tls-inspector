@@ -1,0 +1,322 @@
+//! CLI native ARM64 (`vti`) untuk VPhoneOS TLS Inspector (Phase 1 Read-Only).
+
+use std::fs;
+use std::process;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME, TOOL_VERSION};
+use vti_core::models::{PermissionMode, ScanConfig};
+use vti_core::probes::{environment, libraries, processes};
+use vti_core::sys::CancelToken;
+
+#[derive(Parser)]
+#[command(
+    name = "vti",
+    version = TOOL_VERSION,
+    about = "VPhoneOS TLS Inspector (Phase 1 - Read-Only Native CLI)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Tampilkan versi VPhoneOS TLS Inspector
+    Version,
+
+    /// Pindai metadata lingkungan Android, kernel, CPU, RAM, dan penyimpanan
+    Environment {
+        /// Output dalam format JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Jalankan audit diagnostik penuh Phase 1 (read-only)
+    Audit {
+        /// Output dalam format JSON
+        #[arg(long, conflicts_with = "markdown")]
+        json: bool,
+        /// Output dalam format Markdown
+        #[arg(long, conflicts_with = "json")]
+        markdown: bool,
+        /// Gunakan mode ELEVATED (su read-only opsional, tidak otomatis saat startup)
+        #[arg(long)]
+        elevated: bool,
+        /// Filter paket/proses opsional untuk observasi mapping library
+        #[arg(long)]
+        target_pkg: Option<String>,
+        /// Batas maksimum proses yang dibaca
+        #[arg(long, default_value_t = 256)]
+        max_procs: usize,
+        /// Batas maksimum baris mapping per proses
+        #[arg(long, default_value_t = 512)]
+        max_maps: usize,
+        /// Simpan output ke berkas tujuan
+        #[arg(long)]
+        out: Option<String>,
+    },
+
+    /// Amati proses yang dapat diakses di /proc
+    Processes {
+        /// Batas maksimum proses yang ditampilkan
+        #[arg(long, default_value_t = 256)]
+        max_procs: usize,
+        /// Output dalam format JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Inventarisasi mapping library native (.so) yang dapat diakses
+    Libraries {
+        /// Filter nama paket/proses opsional
+        #[arg(long)]
+        target_pkg: Option<String>,
+        /// Batas baris mapping per proses
+        #[arg(long, default_value_t = 512)]
+        max_maps: usize,
+        /// Output dalam format JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Buat laporan diagnostik lengkap dalam format JSON atau Markdown
+    Report {
+        /// Format laporan (json atau markdown)
+        #[arg(long, value_enum)]
+        format: ReportFormat,
+        /// Simpan laporan ke berkas tujuan
+        #[arg(long)]
+        out: Option<String>,
+        /// Filter nama paket/proses opsional
+        #[arg(long)]
+        target_pkg: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ReportFormat {
+    Json,
+    Markdown,
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let cancel = CancelToken::new();
+
+    match cli.command {
+        Commands::Version => {
+            println!("{} v{} (PHASE_1_READ_ONLY)", TOOL_NAME, TOOL_VERSION);
+        }
+        Commands::Environment { json } => {
+            let (env_info, check) = environment::collect();
+            if json {
+                match serde_json::to_string_pretty(&serde_json::json!({
+                    "environment": env_info,
+                    "check": check
+                })) {
+                    Ok(s) => println!("{}", s),
+                    Err(e) => {
+                        eprintln!("Gagal serialisasi JSON: {}", e);
+                        process::exit(1);
+                    }
+                }
+            } else {
+                println!(
+                    "[{}] {} — {}",
+                    check.status.as_str(),
+                    check.check_name,
+                    check.summary
+                );
+                println!("  API Level : {}", env_info.android_api_level);
+                println!("  Release   : {}", env_info.android_release);
+                println!("  Model     : {} {}", env_info.device_manufacturer, env_info.device_model);
+                println!("  ABI/Arch  : {} / {}", env_info.abi, env_info.cpu_architecture);
+                println!("  Kernel    : {}", env_info.kernel_version);
+            }
+        }
+        Commands::Audit {
+            json,
+            markdown,
+            elevated,
+            target_pkg,
+            max_procs,
+            max_maps,
+            out,
+        } => {
+            let cfg = ScanConfig {
+                permission_mode: if elevated {
+                    PermissionMode::Elevated
+                } else {
+                    PermissionMode::Standard
+                },
+                max_procs: max_procs.clamp(1, 4096),
+                max_maps: max_maps.clamp(1, 16384),
+                target_package: target_pkg,
+            };
+            let report = match run_audit(&cfg, &cancel) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("Audit gagal [{}]: {}", e.code(), e);
+                    process::exit(1);
+                }
+            };
+
+            let rendered = if markdown {
+                report_to_markdown(&report)
+            } else if json {
+                match report_to_json(&report, true) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("Gagal serialisasi JSON: {}", e);
+                        process::exit(1);
+                    }
+                }
+            } else {
+                format_human_audit(&report)
+            };
+
+            write_or_print(&rendered, out.as_deref());
+        }
+        Commands::Processes { max_procs, json } => {
+            let (res, check) = match processes::collect(max_procs.clamp(1, 4096), &cancel) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("Error [{}]: {}", e.code(), e);
+                    process::exit(1);
+                }
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "check": check,
+                        "processes": res
+                    }))
+                    .unwrap_or_else(|_| "{}".to_string())
+                );
+            } else {
+                println!("[{}] {}", check.status.as_str(), check.summary);
+                for p in res.processes.iter().take(40) {
+                    println!(
+                        "  PID {:>6} | UID {:>5} | {}",
+                        p.pid,
+                        p.uid.map(|u| u.to_string()).unwrap_or_else(|| "?".to_string()),
+                        p.name
+                    );
+                }
+            }
+        }
+        Commands::Libraries {
+            target_pkg,
+            max_maps,
+            json,
+        } => {
+            let (proc_res, _) = match processes::collect(256, &cancel) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("Error [{}]: {}", e.code(), e);
+                    process::exit(1);
+                }
+            };
+            let (inv, check) = match libraries::collect(
+                &proc_res,
+                max_maps.clamp(1, 16384),
+                target_pkg.as_deref(),
+                &cancel,
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("Error [{}]: {}", e.code(), e);
+                    process::exit(1);
+                }
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "check": check,
+                        "libraries": inv
+                    }))
+                    .unwrap_or_else(|_| "{}".to_string())
+                );
+            } else {
+                println!("[{}] {}", check.status.as_str(), check.summary);
+                for item in &inv {
+                    println!(
+                        "  - {:20} | {:?} | {}",
+                        item.name,
+                        item.load_status,
+                        item.path.as_deref().unwrap_or("-")
+                    );
+                }
+            }
+        }
+        Commands::Report {
+            format,
+            out,
+            target_pkg,
+        } => {
+            let cfg = ScanConfig {
+                target_package: target_pkg,
+                ..ScanConfig::default()
+            };
+            let report = match run_audit(&cfg, &cancel) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("Gagal membuat laporan [{}]: {}", e.code(), e);
+                    process::exit(1);
+                }
+            };
+            let rendered = match format {
+                ReportFormat::Json => report_to_json(&report, true).unwrap_or_else(|e| {
+                    eprintln!("Gagal serialisasi JSON: {}", e);
+                    process::exit(1);
+                }),
+                ReportFormat::Markdown => report_to_markdown(&report),
+            };
+            write_or_print(&rendered, out.as_deref());
+        }
+    }
+}
+
+fn write_or_print(content: &str, out_path: Option<&str>) {
+    if let Some(path) = out_path {
+        if let Err(e) = fs::write(path, format!("{}\n", content)) {
+            eprintln!("Gagal menulis berkas ke {}: {}", path, e);
+            process::exit(1);
+        }
+        println!("Output tersimpan di: {}", path);
+    } else {
+        println!("{}", content);
+    }
+}
+
+fn format_human_audit(report: &vti_core::models::DiagnosticReport) -> String {
+    let mut out = format!(
+        "=== {} v{} ({}) ===\nMode: {:?} | SELinux: {}\n",
+        report.tool,
+        report.version,
+        report.phase,
+        report.permission_mode,
+        report.selinux.as_str()
+    );
+    for c in &report.checks {
+        out.push_str(&format!(
+            "[{:7}] {} — {}\n",
+            c.status.as_str(),
+            c.check_name,
+            c.summary
+        ));
+    }
+    out.push_str(&format!(
+        "Ringkasan: PASS={} WARN={} FAIL={} UNKNOWN={} SKIPPED={} | OVERALL={}",
+        report.summary.pass,
+        report.summary.warn,
+        report.summary.fail,
+        report.summary.unknown,
+        report.summary.skipped,
+        report.summary.overall_verdict
+    ));
+    out
+}

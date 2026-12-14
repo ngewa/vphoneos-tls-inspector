@@ -1,0 +1,35 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Prebuilt local binaries & CI staging
+/dist/
+/artifacts/
+/android/app/src/main/jniLibs/arm64-v8a/*.so
+
+# Android & Gradle build outputs
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Signing & secrets (jangan pernah commit ke Git)
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+.env
+.env.*
+
+# Editor & OS temporary files
+.idea/
+*.iml
+.DS_Store
+*.swp
+*.swo
+*~

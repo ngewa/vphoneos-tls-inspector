@@ -1,0 +1,147 @@
+name: Android Build (VPhoneOS TLS Inspector)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-and-cli:
+    name: Build ARM64 Rust Core, CLI, JNI & Android Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >
+            platforms;android-34
+            build-tools;34.0.0
+            ndk;26.3.11579264
+
+      - name: Set up Gradle (8.7 for AGP 8.5.2)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Set up Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo registry, index, and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Run Rust workspace unit tests
+        run: |
+          cargo test --workspace --verbose
+
+      - name: Configure Android NDK linker and cross-compile Rust ARM64
+        run: |
+          NDK_ROOT="${ANDROID_HOME}/ndk/26.3.11579264"
+          if [ ! -d "$NDK_ROOT" ]; then
+            echo "ERROR: Android NDK directory not found at $NDK_ROOT"
+            exit 1
+          fi
+          TOOLCHAIN_BIN="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${TOOLCHAIN_BIN}/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android="${TOOLCHAIN_BIN}/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="${TOOLCHAIN_BIN}/llvm-ar"
+
+          cargo build --release --target aarch64-linux-android -p vti-android
+          cargo build --release --target aarch64-linux-android -p vti-cli
+
+      - name: Stage fresh JNI shared library and verify ELF/JNI exports
+        run: |
+          JNI_SRC="target/aarch64-linux-android/release/libvti_android.so"
+          CLI_SRC="target/aarch64-linux-android/release/vti"
+          JNI_DST="android/app/src/main/jniLibs/arm64-v8a/libvti_android.so"
+
+          rm -f "$JNI_DST"
+          mkdir -p "$(dirname "$JNI_DST")"
+          cp "$JNI_SRC" "$JNI_DST"
+
+          echo "=== Verify ELF Headers ==="
+          file "$JNI_DST"
+          file "$CLI_SRC"
+          readelf -h "$JNI_DST" | grep -E "Class:|Type:|Machine:" | grep -q "AArch64"
+
+          echo "=== Verify Dynamic Dependencies ==="
+          readelf -d "$JNI_DST" | grep NEEDED
+
+          echo "=== Verify Exported JNI Symbols ==="
+          nm -D "$JNI_DST" | grep "Java_com_vphoneos_tlsinspector_jni_VtiBridge_"
+
+          sha256sum "$JNI_DST" "$CLI_SRC"
+
+      - name: Build Android Debug APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Validate APK and stage CI artifacts
+        run: |
+          APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "ERROR: Debug APK not found at $APK_SRC"
+            exit 1
+          fi
+
+          echo "=== Verify APK contains arm64-v8a libvti_android.so ==="
+          unzip -l "$APK_SRC" | grep "lib/arm64-v8a/libvti_android.so"
+
+          echo "=== Inspect APK Package Metadata ==="
+          AAPT2="${ANDROID_HOME}/build-tools/34.0.0/aapt2"
+          "$AAPT2" dump badging "$APK_SRC" | head -n 10
+
+          mkdir -p artifacts
+          cp "$APK_SRC" artifacts/vti-inspector-debug.apk
+          cp target/aarch64-linux-android/release/vti artifacts/vti
+          cp android/app/src/main/jniLibs/arm64-v8a/libvti_android.so artifacts/libvti_android.so
+
+          (
+            cd artifacts
+            sha256sum vti-inspector-debug.apk vti libvti_android.so > SHA256SUMS.txt
+          )
+          cat artifacts/SHA256SUMS.txt
+
+          cat > artifacts/TEST_RESULTS.md <<'EOF'
+          # CI Build & Verification Results
+
+          - **Rust Unit Tests (`cargo test --workspace`)**: PASS
+          - **ARM64 Cross-Compilation (`vti-android`, `vti-cli`)**: PASS
+          - **JNI ELF/Symbol Verification (`libvti_android.so`)**: PASS
+          - **Android Debug APK Build (`assembleDebug`)**: PASS
+          - **APK JNI Packaging (`lib/arm64-v8a/libvti_android.so`)**: PASS
+          - **Android Runtime GUI Tests (T02/T03/T08/T11)**: NOT RUN IN CI (requires physical device or VPhoneOS emulator)
+          EOF
+
+      - name: Upload CI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vphoneos-tls-inspector-phase1b
+          path: artifacts/
+          retention-days: 14
