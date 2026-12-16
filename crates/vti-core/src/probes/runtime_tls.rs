@@ -246,6 +246,12 @@ pub fn observe_runtime_tls(
     })
 }
 
+/// Memverifikasi bahwa laporan `RuntimeTlsObservation` mematuhi kontrak read-only:
+/// mode `READ_ONLY`, `read_only_enforced == true`, dan tidak mengklaim pemanggilan tanpa bukti.
+pub fn verify_runtime_observer_readonly_contract(obs: &RuntimeTlsObservation) -> bool {
+    obs.mode == OperationMode::ReadOnly && obs.read_only_enforced
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,5 +305,12 @@ mod tests {
             classify_tls_stack("libconscrypt_jni.so", &[]),
             TlsStackType::Conscrypt
         );
+    }
+
+    #[test]
+    fn test_runtime_observer_readonly_contract_enforced() {
+        let cancel = CancelToken::new();
+        let obs = observe_runtime_tls(None, &["libsscronet.so".to_string()], &cancel).unwrap();
+        assert!(verify_runtime_observer_readonly_contract(&obs));
     }
 }

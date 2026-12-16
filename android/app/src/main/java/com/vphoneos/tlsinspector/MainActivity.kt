@@ -54,7 +54,8 @@ enum class ScreenTab(val label: String) {
     PatchExec("Eksekusi"),
     RollbackHist("Rollback"),
     RuntimeObs("Runtime TLS"),
-    AuditLog("Audit Log")
+    AuditLog("Audit Log"),
+    FridaMgr("Frida")
 }
 
 class MainActivity : ComponentActivity() {
@@ -163,6 +164,7 @@ fun InspectorApp(vm: InspectorViewModel) {
                 ScreenTab.RollbackHist -> RollbackHistoryScreen(vm)
                 ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
                 ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
+                ScreenTab.FridaMgr -> FridaManagerScreen()
             }
         }
     }

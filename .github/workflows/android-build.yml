@@ -54,9 +54,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Run Rust workspace unit tests
+      - name: Run Rust workspace unit tests and build
         run: |
           cargo test --workspace --verbose
+          cargo build --workspace --verbose
 
       - name: Configure Android NDK linker and cross-compile Rust ARM64
         run: |
@@ -93,6 +94,7 @@ jobs:
 
           echo "=== Verify Exported JNI Symbols ==="
           nm -D "$JNI_DST" | grep "Java_com_vphoneos_tlsinspector_jni_VtiBridge_"
+          nm -D "$JNI_DST" | grep "Java_com_vphoneos_tlsinspector_jni_FridaBridge_"
 
           sha256sum "$JNI_DST" "$CLI_SRC"
 

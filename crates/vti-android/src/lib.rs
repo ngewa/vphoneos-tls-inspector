@@ -7,6 +7,11 @@ use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME, TOOL_VERSION};
+use vti_core::frida::{
+    collect_frida_diagnostics, discover_latest_frida_release, download_frida_artifact,
+    get_frida_status, install_frida_binary, read_frida_logs, restart_frida_server,
+    start_frida_server, stop_frida_server, FridaPaths, FRIDA_INSTALL_DIR,
+};
 use vti_core::models::{
     OperationMode, PatchAuthorization, PatchOperation, PatchOperationKind, PatchPlan,
     PatchTargetOwnership, PermissionMode, ScanConfig,
@@ -389,4 +394,173 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeObserv
         Err(e) => error_json(e.code(), &e.to_string()),
     };
     to_jstring(&mut env, &out)
+}
+
+// ============================================================================
+// PHASE 3.1: FRIDA SERVER MANAGER JNI BRIDGE (FridaBridge)
+// ============================================================================
+
+fn frida_paths_from_jstr(env: &mut JNIEnv, install_dir: &JString) -> FridaPaths {
+    let dir = jstr_to_string(env, install_dir);
+    if dir.is_empty() {
+        FridaPaths::for_dir(Path::new(FRIDA_INSTALL_DIR))
+    } else {
+        FridaPaths::for_dir(Path::new(&dir))
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeCheckEnvironment(
+    mut env: JNIEnv,
+    _class: JClass,
+    install_dir: JString,
+    check_root: jni::sys::jboolean,
+) -> jstring {
+    let paths = frida_paths_from_jstr(&mut env, &install_dir);
+    let diag = collect_frida_diagnostics(&paths, check_root != 0);
+    let out = serde_json::to_string_pretty(&diag)
+        .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()));
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeDiscoverLatestRelease(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let out = match discover_latest_frida_release("arm64") {
+        Ok(meta) => serde_json::to_string_pretty(&meta)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeDownloadArtifact(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    dest_path: JString,
+    expected_sha256: JString,
+) -> jstring {
+    let u = jstr_to_string(&mut env, &url);
+    let d = jstr_to_string(&mut env, &dest_path);
+    let sha = jstr_to_string(&mut env, &expected_sha256);
+    let out = match download_frida_artifact(&u, Path::new(&d), &sha) {
+        Ok(res) => serde_json::to_string_pretty(&res)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeInstallBinary(
+    mut env: JNIEnv,
+    _class: JClass,
+    src_path: JString,
+    expected_sha256: JString,
+    install_dir: JString,
+    user_confirmed: jni::sys::jboolean,
+    use_root: jni::sys::jboolean,
+) -> jstring {
+    let s = jstr_to_string(&mut env, &src_path);
+    let sha = jstr_to_string(&mut env, &expected_sha256);
+    let paths = frida_paths_from_jstr(&mut env, &install_dir);
+    let out = match install_frida_binary(
+        Path::new(&s),
+        &sha,
+        &paths.install_dir,
+        user_confirmed != 0,
+        use_root != 0,
+    ) {
+        Ok(res) => serde_json::to_string_pretty(&res)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeStartServer(
+    mut env: JNIEnv,
+    _class: JClass,
+    install_dir: JString,
+    expected_sha256: JString,
+    user_confirmed: jni::sys::jboolean,
+    use_root: jni::sys::jboolean,
+) -> jstring {
+    let paths = frida_paths_from_jstr(&mut env, &install_dir);
+    let sha = jstr_to_string(&mut env, &expected_sha256);
+    let out = match start_frida_server(&paths, &sha, user_confirmed != 0, use_root != 0) {
+        Ok(st) => serde_json::to_string_pretty(&st)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeStopServer(
+    mut env: JNIEnv,
+    _class: JClass,
+    install_dir: JString,
+    use_root: jni::sys::jboolean,
+) -> jstring {
+    let paths = frida_paths_from_jstr(&mut env, &install_dir);
+    let out = match stop_frida_server(&paths, use_root != 0) {
+        Ok(st) => serde_json::to_string_pretty(&st)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeRestartServer(
+    mut env: JNIEnv,
+    _class: JClass,
+    install_dir: JString,
+    expected_sha256: JString,
+    user_confirmed: jni::sys::jboolean,
+    use_root: jni::sys::jboolean,
+) -> jstring {
+    let paths = frida_paths_from_jstr(&mut env, &install_dir);
+    let sha = jstr_to_string(&mut env, &expected_sha256);
+    let out = match restart_frida_server(&paths, &sha, user_confirmed != 0, use_root != 0) {
+        Ok(st) => serde_json::to_string_pretty(&st)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeGetStatus(
+    mut env: JNIEnv,
+    _class: JClass,
+    install_dir: JString,
+) -> jstring {
+    let paths = frida_paths_from_jstr(&mut env, &install_dir);
+    let st = get_frida_status(&paths);
+    let out = serde_json::to_string_pretty(&st)
+        .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()));
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeReadLogs(
+    mut env: JNIEnv,
+    _class: JClass,
+    install_dir: JString,
+    max_lines: jni::sys::jint,
+) -> jstring {
+    let paths = frida_paths_from_jstr(&mut env, &install_dir);
+    let (stdout_log, stderr_log) = read_frida_logs(&paths, max_lines.max(1) as usize);
+    let payload = serde_json::json!({
+        "stdout": stdout_log,
+        "stderr": stderr_log
+    });
+    to_jstring(&mut env, &payload.to_string())
 }
