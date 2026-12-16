@@ -6,7 +6,7 @@ on:
   pull_request:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android-and-cli:
@@ -56,8 +56,9 @@ jobs:
 
       - name: Run Rust workspace unit tests and build
         run: |
-          cargo test --workspace --verbose
-          cargo build --workspace --verbose
+          mkdir -p artifacts
+          cargo test --workspace --verbose 2>&1 | tee artifacts/cargo_test.log
+          cargo build --workspace --verbose 2>&1 | tee -a artifacts/cargo_test.log
 
       - name: Configure Android NDK linker and cross-compile Rust ARM64
         run: |
@@ -99,8 +100,9 @@ jobs:
           sha256sum "$JNI_DST" "$CLI_SRC"
 
       - name: Build Android Debug APK
-        working-directory: android
-        run: gradle --no-daemon --stacktrace assembleDebug
+        run: |
+          mkdir -p artifacts
+          (cd android && gradle --no-daemon --stacktrace assembleDebug) 2>&1 | tee artifacts/gradle_build.log
 
       - name: Validate APK and stage CI artifacts
         run: |
@@ -124,7 +126,7 @@ jobs:
 
           (
             cd artifacts
-            sha256sum vti-inspector-debug.apk vti libvti_android.so > SHA256SUMS.txt
+            sha256sum vti-inspector-debug.apk vti libvti_android.so cargo_test.log gradle_build.log > SHA256SUMS.txt
           )
           cat artifacts/SHA256SUMS.txt
 
@@ -145,3 +147,19 @@ jobs:
           name: vphoneos-tls-inspector-phase1b
           path: artifacts/
           retention-days: 14
+
+      - name: Publish GitHub Release (main / manual)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION_NAME=$(grep -E 'versionName\s*=' android/app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          TAG="v${VERSION_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            gh release create "$TAG" artifacts/* \
+              --title "VPhoneOS TLS Inspector ${TAG}" \
+              --notes-file artifacts/TEST_RESULTS.md \
+              --target main
+          fi
