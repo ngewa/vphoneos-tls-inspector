@@ -8,9 +8,9 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME, TOOL_VERSION};
 use vti_core::frida::{
-    collect_frida_diagnostics, discover_latest_frida_release, download_frida_artifact,
-    get_frida_status, install_frida_binary, read_frida_logs, restart_frida_server,
-    start_frida_server, stop_frida_server, FridaPaths, FRIDA_INSTALL_DIR,
+    collect_frida_diagnostics, discover_latest_frida_release, download_and_prepare_official_frida,
+    download_frida_artifact, get_frida_status, install_frida_binary, read_frida_logs,
+    restart_frida_server, start_frida_server, stop_frida_server, FridaPaths, FRIDA_INSTALL_DIR,
 };
 use vti_core::models::{
     OperationMode, PatchAuthorization, PatchOperation, PatchOperationKind, PatchPlan,
@@ -563,4 +563,34 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeRead
         "stderr": stderr_log
     });
     to_jstring(&mut env, &payload.to_string())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeDownloadLatestOfficial(
+    mut env: JNIEnv,
+    _class: JClass,
+    dest_bin_path: JString,
+) -> jstring {
+    let dest = jstr_to_string(&mut env, &dest_bin_path);
+    let out = match discover_latest_frida_release("arm64") {
+        Ok(meta) => match download_and_prepare_official_frida(
+            &meta.asset.download_url,
+            Path::new(&dest),
+            meta.asset.sha256_expected.as_deref(),
+        ) {
+            Ok(dl) => serde_json::json!({
+                "tag_name": meta.tag_name,
+                "asset_name": meta.asset.name,
+                "download_url": meta.asset.download_url,
+                "downloaded_path": dl.downloaded_path,
+                "sha256_actual": dl.sha256_actual,
+                "size_bytes": dl.size_bytes,
+                "verified": dl.verified
+            })
+            .to_string(),
+            Err(e) => error_json(e.code(), &e.to_string()),
+        },
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
 }

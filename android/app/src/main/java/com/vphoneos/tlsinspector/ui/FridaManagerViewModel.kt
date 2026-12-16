@@ -19,9 +19,9 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
         private set
     var userConfirmedAction by mutableStateOf(false)
         private set
-    var releaseUrl by mutableStateOf("")
+    var detectedVersionTag by mutableStateOf<String?>(null)
         private set
-    var expectedSha256 by mutableStateOf("")
+    var verifiedSha256 by mutableStateOf("")
         private set
     var localDownloadPath by mutableStateOf(
         java.io.File(application.cacheDir, "frida-server-arm64").absolutePath
@@ -29,6 +29,8 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
         private set
 
     var isBusy by mutableStateOf(false)
+        private set
+    var statusBanner by mutableStateOf("Siap — cek lingkungan atau unduh rilis resmi Frida ARM64")
         private set
     var lastError by mutableStateOf<String?>(null)
         private set
@@ -44,19 +46,18 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
     fun updateInstallDir(v: String) { installDir = v }
     fun updateCheckRootExplicitly(v: Boolean) { checkRootExplicitly = v }
     fun updateUserConfirmedAction(v: Boolean) { userConfirmedAction = v }
-    fun updateReleaseUrl(v: String) { releaseUrl = v }
-    fun updateExpectedSha256(v: String) { expectedSha256 = v }
-    fun updateLocalDownloadPath(v: String) { localDownloadPath = v }
 
-    private fun runIo(block: () -> Unit) {
+    private fun runIo(busyLabel: String, block: () -> Unit) {
         if (isBusy) return
         isBusy = true
         lastError = null
+        statusBanner = busyLabel
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { block() }
             } catch (t: Throwable) {
                 lastError = t.message ?: "Kesalahan tidak diketahui"
+                statusBanner = "Operasi gagal"
             } finally {
                 isBusy = false
             }
@@ -67,78 +68,79 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
         val obj = runCatching { JSONObject(json) }.getOrNull() ?: return false
         if (obj.optBoolean("error", false)) {
             lastError = "${obj.optString("code")}: ${obj.optString("message")}"
+            statusBanner = "Ditolak / gagal"
             return true
         }
         return false
     }
 
-    fun checkEnvironment() = runIo {
+    fun checkEnvironment() = runIo("Memeriksa lingkungan VPhoneOS...") {
         val res = FridaBridge.nativeCheckEnvironment(installDir.trim(), checkRootExplicitly)
-        if (!handleErrorIfAny(res)) envDiagnosticsJson = res
-    }
-
-    fun discoverLatestRelease() = runIo {
-        val res = FridaBridge.nativeDiscoverLatestRelease()
         if (!handleErrorIfAny(res)) {
-            releaseMetadataJson = res
+            envDiagnosticsJson = res
             runCatching {
-                val asset = JSONObject(res).optJSONObject("asset")
-                if (asset != null) {
-                    releaseUrl = asset.optString("download_url", releaseUrl)
-                    val sha = asset.optString("sha256_expected", "")
-                    if (sha.isNotBlank()) expectedSha256 = sha
+                val obj = JSONObject(res)
+                val sha = obj.optString("installed_binary_sha256", "")
+                if (sha.length == 64 && verifiedSha256.isBlank()) {
+                    verifiedSha256 = sha
                 }
             }
+            statusBanner = "Diagnostik lingkungan selesai"
         }
     }
 
-    fun downloadArtifact() = runIo {
-        val res = FridaBridge.nativeDownloadArtifact(
-            releaseUrl.trim(),
-            localDownloadPath.trim(),
-            expectedSha256.trim()
-        )
-        if (!handleErrorIfAny(res)) lifecycleStatusJson = res
+    fun downloadLatestOfficial() = runIo("Mengunduh & memverifikasi rilis resmi Frida ARM64...") {
+        val res = FridaBridge.nativeDownloadLatestOfficial(localDownloadPath.trim())
+        if (!handleErrorIfAny(res)) {
+            releaseMetadataJson = res
+            runCatching {
+                val obj = JSONObject(res)
+                detectedVersionTag = obj.optString("tag_name", "")
+                val sha = obj.optString("sha256_actual", "")
+                if (sha.length == 64) verifiedSha256 = sha
+            }
+            statusBanner = "Rilis resmi ${detectedVersionTag ?: ""} terunduh & terverifikasi ELF64"
+        }
     }
 
-    fun installBinary() = runIo {
+    fun installBinary() = runIo("Menginstal Frida Server terverifikasi...") {
         val res = FridaBridge.nativeInstallBinary(
             localDownloadPath.trim(),
-            expectedSha256.trim(),
+            verifiedSha256.trim(),
             installDir.trim(),
             userConfirmedAction,
             checkRootExplicitly
         )
-        if (!handleErrorIfAny(res)) lifecycleStatusJson = res
+        if (!handleErrorIfAny(res)) {
+            lifecycleStatusJson = res
+            statusBanner = "Frida Server terinstal (0700)"
+        }
     }
 
-    fun startServer() = runIo {
+    fun startServer() = runIo("Menjalankan Frida Server di 127.0.0.1:27042...") {
         val res = FridaBridge.nativeStartServer(
             installDir.trim(),
-            expectedSha256.trim(),
+            verifiedSha256.trim(),
             userConfirmedAction,
             checkRootExplicitly
         )
-        if (!handleErrorIfAny(res)) lifecycleStatusJson = res
+        if (!handleErrorIfAny(res)) {
+            lifecycleStatusJson = res
+            statusBanner = "Frida Server berjalan di 127.0.0.1:27042"
+        }
     }
 
-    fun stopServer() = runIo {
+    fun stopServer() = runIo("Menghentikan Frida Server...") {
         val res = FridaBridge.nativeStopServer(installDir.trim(), checkRootExplicitly)
-        if (!handleErrorIfAny(res)) lifecycleStatusJson = res
+        if (!handleErrorIfAny(res)) {
+            lifecycleStatusJson = res
+            statusBanner = "Frida Server dihentikan"
+        }
     }
 
-    fun restartServer() = runIo {
-        val res = FridaBridge.nativeRestartServer(
-            installDir.trim(),
-            expectedSha256.trim(),
-            userConfirmedAction,
-            checkRootExplicitly
-        )
-        if (!handleErrorIfAny(res)) lifecycleStatusJson = res
-    }
-
-    fun refreshStatusAndLogs() = runIo {
+    fun refreshStatusAndLogs() = runIo("Memuat status & log...") {
         lifecycleStatusJson = FridaBridge.nativeGetStatus(installDir.trim())
         logsJson = FridaBridge.nativeReadLogs(installDir.trim(), 50)
+        statusBanner = "Status & log diperbarui"
     }
 }

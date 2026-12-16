@@ -88,3 +88,79 @@ pub fn decompress_xz_artifact(xz_path: &Path, out_bin_path: &Path) -> Result<(),
     }
     Ok(())
 }
+
+/// Mengunduh rilis resmi Frida Server (`.xz` atau biner langsung) dari URL HTTPS GitHub resmi,
+/// mengekstraknya jika `.xz`, memvalidasi ELF64 AArch64, dan mengembalikan hasil + SHA-256 aktual.
+pub fn download_and_prepare_official_frida(
+    url: &str,
+    dest_bin_path: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<FridaDownloadResult, VtiError> {
+    if !url.starts_with("https://github.com/frida/frida/releases/download/") {
+        return Err(VtiError::PolicyViolation(
+            "URL wajib berasal dari rilis resmi GitHub frida/frida (HTTPS)".to_string(),
+        ));
+    }
+
+    if let Some(parent) = dest_bin_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| VtiError::from_io(&parent.display().to_string(), e))?;
+        }
+    }
+
+    let is_xz = url.ends_with(".xz");
+    let download_target = if is_xz {
+        dest_bin_path.with_extension("xz")
+    } else {
+        dest_bin_path.to_path_buf()
+    };
+
+    let output = Command::new("curl")
+        .args(["-fsSL", "-o", &download_target.display().to_string(), url])
+        .output()
+        .map_err(|e| VtiError::Io(format!("Gagal menjalankan curl: {}", e)))?;
+
+    if !output.status.success() {
+        let _ = fs::remove_file(&download_target);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(VtiError::Io(format!(
+            "Unduhan Frida gagal (status={:?}): {}",
+            output.status.code(),
+            stderr.trim()
+        )));
+    }
+
+    if is_xz {
+        if let Err(e) = decompress_xz_artifact(&download_target, dest_bin_path) {
+            let _ = fs::remove_file(&download_target);
+            let _ = fs::remove_file(dest_bin_path);
+            return Err(e);
+        }
+        let _ = fs::remove_file(&download_target);
+    }
+
+    if let Some(exp) = expected_sha256.filter(|s| !s.trim().is_empty()) {
+        if let Err(e) = verify_sha256(dest_bin_path, exp) {
+            let _ = fs::remove_file(dest_bin_path);
+            return Err(e);
+        }
+    }
+
+    if let Err(e) = crate::frida::integrity::validate_arm64_elf(dest_bin_path) {
+        let _ = fs::remove_file(dest_bin_path);
+        return Err(e);
+    }
+
+    let actual_sha = sha256_file_bounded(dest_bin_path, MAX_FRIDA_BINARY_BYTES)?;
+    let size_bytes = fs::metadata(dest_bin_path)
+        .map_err(|e| VtiError::from_io(&dest_bin_path.display().to_string(), e))?
+        .len();
+
+    Ok(FridaDownloadResult {
+        downloaded_path: dest_bin_path.display().to_string(),
+        sha256_actual: actual_sha,
+        size_bytes,
+        verified: true,
+    })
+}

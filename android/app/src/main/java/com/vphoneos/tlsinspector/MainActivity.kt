@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -118,13 +119,14 @@ fun InspectorApp(vm: InspectorViewModel) {
             }
         }
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(16.dp)
-        ) {
-            when (currentTab) {
+        SelectionContainer {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(16.dp)
+            ) {
+                when (currentTab) {
                 ScreenTab.Dashboard -> DashboardScreen(vm)
                 ScreenTab.Environment -> EnvironmentScreen(vm)
                 ScreenTab.Scan -> ScanScreen(vm)
@@ -165,6 +167,7 @@ fun InspectorApp(vm: InspectorViewModel) {
                 ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
                 ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
                 ScreenTab.FridaMgr -> FridaManagerScreen()
+            }
             }
         }
     }

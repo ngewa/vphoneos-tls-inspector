@@ -33,4 +33,5 @@ object FridaBridge {
     ): String
     external fun nativeGetStatus(installDir: String): String
     external fun nativeReadLogs(installDir: String, maxLines: Int): String
+    external fun nativeDownloadLatestOfficial(destBinPath: String): String
 }

@@ -13,7 +13,7 @@ pub mod models;
 pub mod release;
 
 pub use diagnostics::collect_frida_diagnostics;
-pub use download::download_frida_artifact;
+pub use download::{download_and_prepare_official_frida, download_frida_artifact};
 pub use integrity::{validate_arm64_elf, verify_frida_binary_integrity, verify_sha256};
 pub use installer::{detect_vphoneos_target_info, install_frida_binary};
 pub use lifecycle::{
