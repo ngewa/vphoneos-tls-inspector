@@ -6,6 +6,11 @@ use std::process;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME, TOOL_VERSION};
+use vti_core::frida::{
+    collect_frida_diagnostics, discover_latest_frida_release, download_frida_artifact,
+    get_frida_status, install_frida_binary, read_frida_logs, restart_frida_server,
+    start_frida_server, stop_frida_server, FridaPaths, FRIDA_INSTALL_DIR,
+};
 use vti_core::models::{
     default_target_libraries, OperationMode, PatchAuthorization, PatchOperation,
     PatchOperationKind, PatchPlan, PatchTargetOwnership, PermissionMode, ScanConfig,
@@ -140,6 +145,12 @@ enum Commands {
         #[command(subcommand)]
         action: RuntimeCommands,
     },
+
+    /// VPhoneOS Frida Server Manager (Phase 3.1)
+    Frida {
+        #[command(subcommand)]
+        action: FridaCommands,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -270,6 +281,82 @@ enum RuntimeCommands {
         lib: Vec<String>,
         #[arg(long)]
         out: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum FridaCommands {
+    /// Temukan metadata rilis resmi Frida Server terbaru (ARM64)
+    Version,
+    /// Periksa ABI VPhoneOS, API level, status root opsional, dan biner terinstal
+    Check {
+        #[arg(long)]
+        elevated: bool,
+        #[arg(long, default_value = FRIDA_INSTALL_DIR)]
+        install_dir: String,
+    },
+    /// Unduh artefak Frida Server ARM64 dengan verifikasi SHA-256 wajib
+    Download {
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        out: String,
+    },
+    /// Instal biner Frida Server terverifikasi ke VPhoneOS (wajib --confirm)
+    Install {
+        #[arg(long)]
+        src: String,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long, default_value = FRIDA_INSTALL_DIR)]
+        install_dir: String,
+        #[arg(long)]
+        confirm: bool,
+        #[arg(long)]
+        elevated: bool,
+    },
+    /// Jalankan Frida Server pada 127.0.0.1:27042 (wajib --confirm)
+    Start {
+        #[arg(long)]
+        sha256: String,
+        #[arg(long, default_value = FRIDA_INSTALL_DIR)]
+        install_dir: String,
+        #[arg(long)]
+        confirm: bool,
+        #[arg(long)]
+        elevated: bool,
+    },
+    /// Hentikan Frida Server secara bersih dengan PID identity guard
+    Stop {
+        #[arg(long, default_value = FRIDA_INSTALL_DIR)]
+        install_dir: String,
+        #[arg(long)]
+        elevated: bool,
+    },
+    /// Restart Frida Server secara bersih (wajib --confirm)
+    Restart {
+        #[arg(long)]
+        sha256: String,
+        #[arg(long, default_value = FRIDA_INSTALL_DIR)]
+        install_dir: String,
+        #[arg(long)]
+        confirm: bool,
+        #[arg(long)]
+        elevated: bool,
+    },
+    /// Tampilkan status lifecycle Frida Server saat ini
+    Status {
+        #[arg(long, default_value = FRIDA_INSTALL_DIR)]
+        install_dir: String,
+    },
+    /// Tampilkan log stdout/stderr Frida Server
+    Logs {
+        #[arg(long, default_value = FRIDA_INSTALL_DIR)]
+        install_dir: String,
+        #[arg(long, default_value_t = 50)]
+        lines: usize,
     },
 }
 
@@ -706,6 +793,109 @@ fn main() {
                     process::exit(1);
                 }
             },
+        },
+        Commands::Frida { action } => match action {
+            FridaCommands::Version => match discover_latest_frida_release("arm64") {
+                Ok(meta) => println!("{}", serde_json::to_string_pretty(&meta).unwrap()),
+                Err(e) => {
+                    print_json_error(e.code(), &e.to_string());
+                    process::exit(1);
+                }
+            },
+            FridaCommands::Check {
+                elevated,
+                install_dir,
+            } => {
+                let paths = FridaPaths::for_dir(Path::new(&install_dir));
+                let diag = collect_frida_diagnostics(&paths, elevated);
+                println!("{}", serde_json::to_string_pretty(&diag).unwrap());
+            }
+            FridaCommands::Download { url, sha256, out } => {
+                match download_frida_artifact(&url, Path::new(&out), &sha256) {
+                    Ok(res) => println!("{}", serde_json::to_string_pretty(&res).unwrap()),
+                    Err(e) => {
+                        print_json_error(e.code(), &e.to_string());
+                        process::exit(2);
+                    }
+                }
+            }
+            FridaCommands::Install {
+                src,
+                sha256,
+                install_dir,
+                confirm,
+                elevated,
+            } => match install_frida_binary(
+                Path::new(&src),
+                &sha256,
+                Path::new(&install_dir),
+                confirm,
+                elevated,
+            ) {
+                Ok(res) => println!("{}", serde_json::to_string_pretty(&res).unwrap()),
+                Err(e) => {
+                    print_json_error(e.code(), &e.to_string());
+                    process::exit(2);
+                }
+            },
+            FridaCommands::Start {
+                sha256,
+                install_dir,
+                confirm,
+                elevated,
+            } => {
+                let paths = FridaPaths::for_dir(Path::new(&install_dir));
+                match start_frida_server(&paths, &sha256, confirm, elevated) {
+                    Ok(st) => println!("{}", serde_json::to_string_pretty(&st).unwrap()),
+                    Err(e) => {
+                        print_json_error(e.code(), &e.to_string());
+                        process::exit(2);
+                    }
+                }
+            }
+            FridaCommands::Stop {
+                install_dir,
+                elevated,
+            } => {
+                let paths = FridaPaths::for_dir(Path::new(&install_dir));
+                match stop_frida_server(&paths, elevated) {
+                    Ok(st) => println!("{}", serde_json::to_string_pretty(&st).unwrap()),
+                    Err(e) => {
+                        print_json_error(e.code(), &e.to_string());
+                        process::exit(1);
+                    }
+                }
+            }
+            FridaCommands::Restart {
+                sha256,
+                install_dir,
+                confirm,
+                elevated,
+            } => {
+                let paths = FridaPaths::for_dir(Path::new(&install_dir));
+                match restart_frida_server(&paths, &sha256, confirm, elevated) {
+                    Ok(st) => println!("{}", serde_json::to_string_pretty(&st).unwrap()),
+                    Err(e) => {
+                        print_json_error(e.code(), &e.to_string());
+                        process::exit(2);
+                    }
+                }
+            }
+            FridaCommands::Status { install_dir } => {
+                let paths = FridaPaths::for_dir(Path::new(&install_dir));
+                let st = get_frida_status(&paths);
+                println!("{}", serde_json::to_string_pretty(&st).unwrap());
+            }
+            FridaCommands::Logs { install_dir, lines } => {
+                let paths = FridaPaths::for_dir(Path::new(&install_dir));
+                let (stdout_log, stderr_log) = read_frida_logs(&paths, lines);
+                let payload = serde_json::json!({
+                    "install_dir": install_dir,
+                    "stdout": stdout_log,
+                    "stderr": stderr_log
+                });
+                println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+            }
         },
     }
 }
