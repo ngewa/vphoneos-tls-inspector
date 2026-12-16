@@ -32,7 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.vphoneos.tlsinspector.ui.InspectorViewModel
+import com.vphoneos.tlsinspector.ui.*
 import com.vphoneos.tlsinspector.ui.theme.VtiTheme
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,7 +46,15 @@ enum class ScreenTab(val label: String) {
     TlsStack("Cronet/SSL"),
     Reports("Laporan"),
     Settings("Pengaturan"),
-    About("Tentang")
+    About("Tentang"),
+    OperationMode("Mode"),
+    PatchAuth("Otorisasi"),
+    PatchPlan("Patch Plan"),
+    BackupMgr("Backup"),
+    PatchExec("Eksekusi"),
+    RollbackHist("Rollback"),
+    RuntimeObs("Runtime TLS"),
+    AuditLog("Audit Log")
 }
 
 class MainActivity : ComponentActivity() {
@@ -147,6 +155,14 @@ fun InspectorApp(vm: InspectorViewModel) {
                 )
                 ScreenTab.Settings -> SettingsScreen(vm)
                 ScreenTab.About -> AboutScreen(vm)
+                ScreenTab.OperationMode -> OperationModeScreen(vm)
+                ScreenTab.PatchAuth -> PatchAuthorizationScreen(vm)
+                ScreenTab.PatchPlan -> PatchPlanPreviewScreen(vm)
+                ScreenTab.BackupMgr -> BackupManagerScreen(vm)
+                ScreenTab.PatchExec -> PatchExecutionScreen(vm)
+                ScreenTab.RollbackHist -> RollbackHistoryScreen(vm)
+                ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
+                ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
             }
         }
     }

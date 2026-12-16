@@ -1,4 +1,4 @@
-# Panduan Build & Instalasi (`BUILD.md`)
+# Panduan Build & Instalasi (`BUILD.md`) — Phase 3 Dual-Mode
 
 ## 1. Build Lokal Workspace Rust di Termux (`vti` & `libvti_android.so`)
 
@@ -20,6 +20,7 @@ CARGO_TARGET_DIR=/data/data/com.termux/files/home/.cache/vphoneos-tls-target \
 adb -s 127.0.0.1:6556 push /storage/emulated/0/MT2/apks/vphoneos-tls-inspector/dist/vti /data/local/tmp/vti
 adb -s 127.0.0.1:6556 shell "chmod 755 /data/local/tmp/vti"
 adb -s 127.0.0.1:6556 shell "/data/local/tmp/vti version"
+adb -s 127.0.0.1:6556 shell "/data/local/tmp/vti mode"
 ```
 
 ## 3. Build Android APK via GitHub Actions (Direkomendasikan)

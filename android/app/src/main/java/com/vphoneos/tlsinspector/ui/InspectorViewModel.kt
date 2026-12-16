@@ -124,4 +124,265 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
             VtiBridge.nativeCancelScan()
         }
     }
+
+    // =========================================================================
+    // PHASE 3: DUAL-MODE, CONTROLLED PATCH ENGINE & RUNTIME TLS OBSERVER
+    // =========================================================================
+
+    private val backupDirPath: String = java.io.File(application.filesDir, "vti_backups").absolutePath
+    private val auditLogFilePath: String = java.io.File(application.filesDir, "vti_audit/audit_log.jsonl").absolutePath
+
+    // Mode default SELALU READ_ONLY dan tidak pernah mengaktifkan patch otomatis saat startup.
+    var operationMode by mutableStateOf("READ_ONLY")
+        private set
+    var patchUserConfirmed by mutableStateOf(false)
+        private set
+    var patchConfirmedBy by mutableStateOf("local-operator")
+        private set
+    var patchAuthorizedScope by mutableStateOf("authorized-local-fixture")
+        private set
+    var patchOwnership by mutableStateOf("AUTHORIZED_TEST_FIXTURE")
+        private set
+    var patchTargetPath by mutableStateOf("")
+        private set
+    var patchKind by mutableStateOf("SET_CONFIG_KEY")
+        private set
+    var patchDescription by mutableStateOf("Controlled config update")
+        private set
+    var patchPattern by mutableStateOf("")
+        private set
+    var patchReplacement by mutableStateOf("")
+        private set
+    var patchConfigKey by mutableStateOf("")
+        private set
+    var patchConfigValue by mutableStateOf("")
+        private set
+
+    var isPhase3Busy by mutableStateOf(false)
+        private set
+    var phase3Error by mutableStateOf<String?>(null)
+        private set
+    var patchPlanJson by mutableStateOf<String?>(null)
+        private set
+    var patchValidationJson by mutableStateOf<String?>(null)
+        private set
+    var patchResultJson by mutableStateOf<String?>(null)
+        private set
+    var backupsJson by mutableStateOf<String?>(null)
+        private set
+    var rollbackResultJson by mutableStateOf<String?>(null)
+        private set
+    var auditHistoryJson by mutableStateOf<String?>(null)
+        private set
+    var runtimeObserveJson by mutableStateOf<String?>(null)
+        private set
+
+    fun selectOperationMode(mode: String) {
+        if (mode == "READ_ONLY") {
+            operationMode = "READ_ONLY"
+            patchUserConfirmed = false
+        } else {
+            operationMode = "CONTROLLED_PATCH"
+        }
+        phase3Error = null
+    }
+
+    fun updatePatchAuthorization(
+        confirmed: Boolean = patchUserConfirmed,
+        confirmedBy: String = patchConfirmedBy,
+        scope: String = patchAuthorizedScope,
+        ownership: String = patchOwnership
+    ) {
+        patchUserConfirmed = confirmed
+        patchConfirmedBy = confirmedBy
+        patchAuthorizedScope = scope
+        patchOwnership = ownership
+    }
+
+    fun updatePatchInputs(
+        targetPath: String = patchTargetPath,
+        kind: String = patchKind,
+        description: String = patchDescription,
+        pattern: String = patchPattern,
+        replacement: String = patchReplacement,
+        configKey: String = patchConfigKey,
+        configValue: String = patchConfigValue
+    ) {
+        patchTargetPath = targetPath
+        patchKind = kind
+        patchDescription = description
+        patchPattern = pattern
+        patchReplacement = replacement
+        patchConfigKey = configKey
+        patchConfigValue = configValue
+    }
+
+    fun generatePatchPlan() {
+        if (isPhase3Busy) return
+        isPhase3Busy = true
+        phase3Error = null
+        viewModelScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeCreatePatchPlan(
+                        patchTargetPath.trim(),
+                        patchOwnership,
+                        patchKind,
+                        patchDescription,
+                        patchPattern,
+                        patchReplacement,
+                        patchConfigKey,
+                        patchConfigValue
+                    )
+                }
+                val obj = JSONObject(res)
+                if (obj.optBoolean("error", false)) {
+                    phase3Error = "${obj.optString("code")}: ${obj.optString("message")}"
+                } else {
+                    patchPlanJson = res
+                    patchValidationJson = null
+                    patchResultJson = null
+                }
+            } catch (t: Throwable) {
+                phase3Error = t.message
+            } finally {
+                isPhase3Busy = false
+            }
+        }
+    }
+
+    fun validateCurrentPatchPlan() {
+        val plan = patchPlanJson ?: run {
+            phase3Error = "Buat PatchPlan terlebih dahulu sebelum validasi."
+            return
+        }
+        if (isPhase3Busy) return
+        isPhase3Busy = true
+        phase3Error = null
+        viewModelScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeValidatePatchPlan(
+                        plan,
+                        operationMode,
+                        patchUserConfirmed,
+                        patchConfirmedBy,
+                        patchAuthorizedScope
+                    )
+                }
+                val obj = JSONObject(res)
+                if (obj.optBoolean("error", false)) {
+                    phase3Error = "${obj.optString("code")}: ${obj.optString("message")}"
+                }
+                patchValidationJson = res
+            } catch (t: Throwable) {
+                phase3Error = t.message
+            } finally {
+                isPhase3Busy = false
+            }
+        }
+    }
+
+    fun executePatchPlan() {
+        val plan = patchPlanJson ?: run {
+            phase3Error = "Buat PatchPlan terlebih dahulu sebelum eksekusi."
+            return
+        }
+        if (isPhase3Busy) return
+        isPhase3Busy = true
+        phase3Error = null
+        viewModelScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeApplyPatchPlan(
+                        plan,
+                        operationMode,
+                        patchUserConfirmed,
+                        patchConfirmedBy,
+                        patchAuthorizedScope,
+                        backupDirPath,
+                        auditLogFilePath
+                    )
+                }
+                val obj = JSONObject(res)
+                if (obj.optBoolean("error", false)) {
+                    phase3Error = "${obj.optString("code")}: ${obj.optString("message")}"
+                } else {
+                    patchResultJson = res
+                    refreshBackups()
+                    refreshAuditHistory()
+                }
+            } catch (t: Throwable) {
+                phase3Error = t.message
+            } finally {
+                isPhase3Busy = false
+            }
+        }
+    }
+
+    fun refreshBackups() {
+        viewModelScope.launch {
+            try {
+                backupsJson = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeListBackups(backupDirPath)
+                }
+            } catch (t: Throwable) {
+                phase3Error = t.message
+            }
+        }
+    }
+
+    fun rollbackBackup(backupId: String) {
+        if (isPhase3Busy) return
+        isPhase3Busy = true
+        phase3Error = null
+        viewModelScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRollbackPatch(backupDirPath, backupId, auditLogFilePath)
+                }
+                val obj = JSONObject(res)
+                if (obj.optBoolean("error", false)) {
+                    phase3Error = "${obj.optString("code")}: ${obj.optString("message")}"
+                } else {
+                    rollbackResultJson = res
+                    refreshAuditHistory()
+                }
+            } catch (t: Throwable) {
+                phase3Error = t.message
+            } finally {
+                isPhase3Busy = false
+            }
+        }
+    }
+
+    fun refreshAuditHistory() {
+        viewModelScope.launch {
+            try {
+                auditHistoryJson = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeReadAuditHistory(auditLogFilePath)
+                }
+            } catch (t: Throwable) {
+                phase3Error = t.message
+            }
+        }
+    }
+
+    fun runRuntimeTlsObserver() {
+        if (isPhase3Busy) return
+        isPhase3Busy = true
+        phase3Error = null
+        viewModelScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeObserveRuntimeTls(targetPackageFilter.trim())
+                }
+                runtimeObserveJson = res
+            } catch (t: Throwable) {
+                phase3Error = t.message
+            } finally {
+                isPhase3Busy = false
+            }
+        }
+    }
 }

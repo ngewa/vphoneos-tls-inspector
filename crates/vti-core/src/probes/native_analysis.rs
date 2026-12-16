@@ -41,6 +41,11 @@ fn is_interesting_tls_symbol(name: &str) -> bool {
         || name == "SSL_CTX_new"
         || name == "SSL_do_handshake"
         || name == "SSL_connect"
+        || name == "SSL_CTX_set_quic_method"
+        || name == "SSL_set_quic_use_legacy_codepoint"
+        || name == "SSL_set_quic_transport_params"
+        || name == "SSL_process_quic_post_handshake"
+        || name == "SSL_provide_quic_data"
         || name.starts_with("boringssl_")
 }
 

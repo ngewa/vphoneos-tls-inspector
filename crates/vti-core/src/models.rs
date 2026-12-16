@@ -495,3 +495,237 @@ pub struct DiagnosticReport {
     pub checks: Vec<DiagnosticCheck>,
     pub summary: ReportSummary,
 }
+
+// ============================================================================
+// PHASE 3: CONTROLLED PATCH ENGINE & RUNTIME TLS OBSERVER (PHASE 2D)
+// ============================================================================
+
+/// Mode operasi aplikasi yang terpisah secara ketat.
+/// `ReadOnly` selalu menjadi default dan tidak boleh mengubah file, proses, atau konfigurasi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum OperationMode {
+    #[default]
+    ReadOnly,
+    ControlledPatch,
+}
+
+impl OperationMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            OperationMode::ReadOnly => "READ_ONLY",
+            OperationMode::ControlledPatch => "CONTROLLED_PATCH",
+        }
+    }
+}
+
+/// Klasifikasi kepemilikan target patch untuk penegakan kebijakan keamanan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PatchTargetOwnership {
+    UserOwnedConfig,
+    AuthorizedTestFixture,
+    #[default]
+    ThirdPartyTarget,
+}
+
+impl PatchTargetOwnership {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PatchTargetOwnership::UserOwnedConfig => "USER_OWNED_CONFIG",
+            PatchTargetOwnership::AuthorizedTestFixture => "AUTHORIZED_TEST_FIXTURE",
+            PatchTargetOwnership::ThirdPartyTarget => "THIRD_PARTY_TARGET",
+        }
+    }
+}
+
+/// Otorisasi eksplisit untuk satu sesi/rencana operasi Controlled Patch.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PatchAuthorization {
+    pub authorization_id: String,
+    pub mode: OperationMode,
+    pub user_confirmed: bool,
+    pub ownership: PatchTargetOwnership,
+    pub authorized_scope: String,
+    pub confirmed_by: String,
+    pub issued_at_epoch_secs: u64,
+}
+
+/// Jenis operasi modifikasi terbatas pada konfigurasi / test fixture yang diotorisasi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PatchOperationKind {
+    ReplaceContent,
+    SetConfigKey,
+    AppendLine,
+}
+
+/// Definisi satu langkah modifikasi dalam `PatchPlan`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PatchOperation {
+    pub operation_id: String,
+    pub kind: PatchOperationKind,
+    pub description: String,
+    pub target_pattern: Option<String>,
+    pub replacement: Option<String>,
+    pub config_key: Option<String>,
+    pub config_value: Option<String>,
+}
+
+/// Rencana patch yang dihasilkan tanpa mengeksekusi perubahan apa pun pada disk.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PatchPlan {
+    pub plan_id: String,
+    pub created_at_epoch_secs: u64,
+    pub operation_mode: OperationMode,
+    pub target_path: String,
+    pub ownership: PatchTargetOwnership,
+    pub file_size_bytes: u64,
+    pub sha256_before: String,
+    pub operations: Vec<PatchOperation>,
+    pub warnings: Vec<String>,
+    pub requires_confirmation: bool,
+    pub executed: bool,
+}
+
+/// Metadata backup tervalidasi yang dibuat sebelum eksekusi patch.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PatchBackup {
+    pub backup_id: String,
+    pub plan_id: String,
+    pub original_path: String,
+    pub backup_path: String,
+    pub sha256_original: String,
+    pub size_bytes: u64,
+    pub created_at_epoch_secs: u64,
+    pub validated: bool,
+}
+
+/// Hasil eksekusi Controlled Patch (termasuk hash sebelum/sesudah dan referensi backup).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PatchResult {
+    pub plan_id: String,
+    pub operation_mode: OperationMode,
+    pub success: bool,
+    pub target_path: String,
+    pub sha256_before: String,
+    pub sha256_after: String,
+    pub backup: Option<PatchBackup>,
+    pub verified: bool,
+    pub executed_at_epoch_secs: u64,
+    pub message: String,
+}
+
+/// Hasil rollback dari backup yang tervalidasi.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PatchRollbackResult {
+    pub rollback_id: String,
+    pub backup_id: String,
+    pub target_path: String,
+    pub success: bool,
+    pub restored_sha256: String,
+    pub verified: bool,
+    pub rolled_back_at_epoch_secs: u64,
+    pub message: String,
+}
+
+/// Entri audit trail JSON (bebas token/password/rahasia).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditTrailEntry {
+    pub entry_id: String,
+    pub timestamp_epoch_secs: u64,
+    pub action: String,
+    pub mode: OperationMode,
+    pub target_path: Option<String>,
+    pub plan_id: Option<String>,
+    pub backup_id: Option<String>,
+    pub sha256_before: Option<String>,
+    pub sha256_after: Option<String>,
+    pub status: String,
+    pub details: String,
+}
+
+/// Klasifikasi stack TLS yang terobservasi pada modul runtime (Phase 2D).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum TlsStackType {
+    Conscrypt,
+    Boringssl,
+    Cronet,
+    #[default]
+    Unknown,
+}
+
+impl TlsStackType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TlsStackType::Conscrypt => "CONSCRYPT",
+            TlsStackType::Boringssl => "BORINGSSL",
+            TlsStackType::Cronet => "CRONET",
+            TlsStackType::Unknown => "UNKNOWN",
+        }
+    }
+}
+
+/// Status bukti observasi runtime read-only (tidak pernah mengklaim pemanggilan tanpa bukti).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RuntimeEvidenceStatus {
+    Observed,
+    #[default]
+    Unknown,
+    AccessDenied,
+}
+
+/// Hasil resolusi satu simbol target TLS/QUIC pada ELF atau mapping runtime.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ObservedTlsSymbol {
+    pub symbol_name: String,
+    pub resolved_in_elf: bool,
+    pub symbol_offset: Option<String>,
+    pub runtime_invocation_status: RuntimeEvidenceStatus,
+    pub callback_observed: RuntimeEvidenceStatus,
+    pub quic_api_observed: RuntimeEvidenceStatus,
+    pub note: Option<String>,
+}
+
+/// Korelasi soket TCP/UDP dari `/proc/<pid>/net/{tcp,udp}` secara read-only.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NetworkSocketCorrelation {
+    pub protocol: String,
+    pub local_endpoint: String,
+    pub remote_endpoint: String,
+    pub state: String,
+    pub uid: Option<u32>,
+}
+
+/// Observasi per modul library target runtime (mis. `libsscronet.so`, `libttboringssl.so`, `libttcrypto.so`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RuntimeTlsModuleObservation {
+    pub library_name: String,
+    pub resolved_path: Option<String>,
+    pub owner_pid: Option<u32>,
+    pub mapping_ranges: Vec<String>,
+    pub stack_type: TlsStackType,
+    pub handshake_status: RuntimeEvidenceStatus,
+    pub callback_registration_status: RuntimeEvidenceStatus,
+    pub quic_activity_status: RuntimeEvidenceStatus,
+    pub symbols: Vec<ObservedTlsSymbol>,
+    pub error_code: Option<String>,
+}
+
+/// Laporan lengkap Runtime TLS Observer (Phase 2D — 100% Read-Only).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RuntimeTlsObservation {
+    pub tool: String,
+    pub version: String,
+    pub mode: OperationMode,
+    pub read_only_enforced: bool,
+    pub timestamp_epoch_secs: u64,
+    pub target_package: Option<String>,
+    pub target_pid: Option<u32>,
+    pub stack_differences_summary: String,
+    pub modules: Vec<RuntimeTlsModuleObservation>,
+    pub socket_correlations: Vec<NetworkSocketCorrelation>,
+    pub warnings: Vec<String>,
+}

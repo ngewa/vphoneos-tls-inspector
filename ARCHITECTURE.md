@@ -1,4 +1,4 @@
-# Arsitektur VPhoneOS TLS Inspector (Phase 1 — Read-Only)
+# Arsitektur VPhoneOS TLS Inspector (Phase 3 — Dual-Mode)
 
 ## Gambaran Umum
 
@@ -31,5 +31,9 @@ Seluruh logika diagnostik, model data, mesin verdict, dan serialisasi laporan te
    - `models.rs`: `DiagnosticReport`, `EnvironmentInfo`, `RootInfo`, `SelinuxState`, `ProcessObserverResult`, `LibraryInventoryItem` (`FILE_FOUND`, `MAPPING_OBSERVED`, `LOAD_STATUS_UNKNOWN`, `ACCESS_DENIED`), `Verdict` (`PASS`, `WARN`, `FAIL`, `UNKNOWN`, `SKIPPED`).
    - `probes/`: `environment.rs`, `root.rs`, `selinux.rs`, `processes.rs`, `libraries.rs`.
    - `engine.rs`: Orkestrasi pemindaian dengan `CancelToken`, agregasi verdict (bukti hilang tidak pernah dianggap `FAIL`), serta ekspor JSON (`serde_json`) dan Markdown.
-2. `crates/vti-cli`: Antarmuka CLI `vti` (`version`, `environment`, `audit`, `processes`, `libraries`, `report`).
-3. `crates/vti-android`: Library `cdylib` `libvti_android.so` dengan entry point JNI `VtiBridge`.
+2. `crates/vti-cli`: Antarmuka CLI `vti` (`version`, `environment`, `audit`, `processes`, `libraries`, `report`, `mode`, `patch`, `runtime`).
+3. `crates/vti-android`: Library `cdylib` `libvti_android.so` dengan entry point JNI `VtiBridge` (termasuk bridge Phase 3 untuk Patch Engine & Runtime TLS Observer).
+
+## Kebijakan Dua Mode (Phase 3)
+- `READ_ONLY` selalu menjadi default; seluruh fitur Phase 1, Phase 2, dan Runtime TLS Observer (Phase 2D) tetap read-only.
+- `CONTROLLED_PATCH` hanya aktif dengan otorisasi & konfirmasi eksplisit, terbatas pada konfigurasi dan test fixture milik sendiri (`USER_OWNED_CONFIG` / `AUTHORIZED_TEST_FIXTURE`), serta menolak binary/APK pihak ketiga dan modifikasi verifikasi TLS/pinning. Lihat `docs/PHASE_3_ARCHITECTURE.md` dan `docs/PHASE_3_SECURITY_MODEL.md`.

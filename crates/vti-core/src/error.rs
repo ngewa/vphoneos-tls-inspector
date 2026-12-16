@@ -3,7 +3,7 @@
 use std::fmt;
 use std::io;
 
-/// Kesalahan terstruktur selama pemindaian diagnostik read-only.
+/// Kesalahan terstruktur selama pemindaian diagnostik maupun operasi Controlled Patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VtiError {
     PermissionDenied(String),
@@ -12,6 +12,11 @@ pub enum VtiError {
     Parse(String),
     Cancelled,
     InvalidInput(String),
+    UnauthorizedMode(String),
+    PolicyViolation(String),
+    HashConflict(String),
+    ValidationFailed(String),
+    RollbackFailed(String),
 }
 
 impl VtiError {
@@ -35,6 +40,11 @@ impl VtiError {
             VtiError::Parse(_) => "PARSE_ERROR",
             VtiError::Cancelled => "CANCELLED",
             VtiError::InvalidInput(_) => "INVALID_INPUT",
+            VtiError::UnauthorizedMode(_) => "UNAUTHORIZED_MODE",
+            VtiError::PolicyViolation(_) => "POLICY_VIOLATION",
+            VtiError::HashConflict(_) => "HASH_CONFLICT",
+            VtiError::ValidationFailed(_) => "VALIDATION_FAILED",
+            VtiError::RollbackFailed(_) => "ROLLBACK_FAILED",
         }
     }
 }
@@ -46,7 +56,12 @@ impl fmt::Display for VtiError {
             | VtiError::NotFound(s)
             | VtiError::Io(s)
             | VtiError::Parse(s)
-            | VtiError::InvalidInput(s) => write!(f, "{}", s),
+            | VtiError::InvalidInput(s)
+            | VtiError::UnauthorizedMode(s)
+            | VtiError::PolicyViolation(s)
+            | VtiError::HashConflict(s)
+            | VtiError::ValidationFailed(s)
+            | VtiError::RollbackFailed(s) => write!(f, "{}", s),
             VtiError::Cancelled => write!(f, "Pemindaian dibatalkan oleh pengguna"),
         }
     }

@@ -85,8 +85,16 @@ pub fn classify_vti_error(err: &VtiError, is_proc_pid: bool) -> ObserverAccessSt
                 ObserverAccessStatus::FileNotFound
             }
         }
-        VtiError::Parse(_) | VtiError::InvalidInput(_) => ObserverAccessStatus::InvalidData,
-        VtiError::Io(_) | VtiError::Cancelled => ObserverAccessStatus::UnknownError,
+        VtiError::Parse(_)
+        | VtiError::InvalidInput(_)
+        | VtiError::ValidationFailed(_) => ObserverAccessStatus::InvalidData,
+        VtiError::UnauthorizedMode(_) | VtiError::PolicyViolation(_) => {
+            ObserverAccessStatus::AccessDenied
+        }
+        VtiError::Io(_)
+        | VtiError::Cancelled
+        | VtiError::HashConflict(_)
+        | VtiError::RollbackFailed(_) => ObserverAccessStatus::UnknownError,
     }
 }
 

@@ -1,19 +1,27 @@
 //! CLI native ARM64 (`vti`) untuk VPhoneOS TLS Inspector (Phase 1 Read-Only).
 
 use std::fs;
+use std::path::Path;
 use std::process;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME, TOOL_VERSION};
-use vti_core::models::{default_target_libraries, PermissionMode, ScanConfig};
-use vti_core::probes::{environment, libraries, native_analysis, processes};
-use vti_core::sys::CancelToken;
+use vti_core::models::{
+    default_target_libraries, OperationMode, PatchAuthorization, PatchOperation,
+    PatchOperationKind, PatchPlan, PatchTargetOwnership, PermissionMode, ScanConfig,
+};
+use vti_core::patch::{
+    apply_patch_plan, create_patch_plan, read_audit_history, rollback_from_backup,
+    validate_patch_plan,
+};
+use vti_core::probes::{environment, libraries, native_analysis, processes, runtime_tls};
+use vti_core::sys::{now_epoch_secs, CancelToken};
 
 #[derive(Parser)]
 #[command(
     name = "vti",
     version = TOOL_VERSION,
-    about = "VPhoneOS TLS Inspector (Phase 1 - Read-Only Native CLI)"
+    about = "VPhoneOS TLS Inspector (Phase 3 - Dual-Mode Read-Only & Controlled Patch CLI)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -110,6 +118,159 @@ enum Commands {
         #[arg(long)]
         detailed: bool,
     },
+
+    /// Tampilkan atau validasi mode operasi (READ_ONLY default vs CONTROLLED_PATCH)
+    Mode {
+        /// Mode yang diminta (default: read-only)
+        #[arg(long, value_enum, default_value_t = CliOperationMode::ReadOnly)]
+        mode: CliOperationMode,
+        /// Konfirmasi eksplisit jika mengaktifkan CONTROLLED_PATCH
+        #[arg(long)]
+        confirm: bool,
+    },
+
+    /// Controlled Patch Engine (hanya untuk konfigurasi/test fixture milik sendiri yang diotorisasi)
+    Patch {
+        #[command(subcommand)]
+        action: PatchCommands,
+    },
+
+    /// Runtime TLS Observer Phase 2D (100% Read-Only)
+    Runtime {
+        #[command(subcommand)]
+        action: RuntimeCommands,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliOperationMode {
+    ReadOnly,
+    ControlledPatch,
+}
+
+impl From<CliOperationMode> for OperationMode {
+    fn from(m: CliOperationMode) -> Self {
+        match m {
+            CliOperationMode::ReadOnly => OperationMode::ReadOnly,
+            CliOperationMode::ControlledPatch => OperationMode::ControlledPatch,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliOwnership {
+    UserOwnedConfig,
+    AuthorizedTestFixture,
+    ThirdPartyTarget,
+}
+
+impl From<CliOwnership> for PatchTargetOwnership {
+    fn from(o: CliOwnership) -> Self {
+        match o {
+            CliOwnership::UserOwnedConfig => PatchTargetOwnership::UserOwnedConfig,
+            CliOwnership::AuthorizedTestFixture => PatchTargetOwnership::AuthorizedTestFixture,
+            CliOwnership::ThirdPartyTarget => PatchTargetOwnership::ThirdPartyTarget,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliPatchKind {
+    ReplaceContent,
+    SetConfigKey,
+    AppendLine,
+}
+
+impl From<CliPatchKind> for PatchOperationKind {
+    fn from(k: CliPatchKind) -> Self {
+        match k {
+            CliPatchKind::ReplaceContent => PatchOperationKind::ReplaceContent,
+            CliPatchKind::SetConfigKey => PatchOperationKind::SetConfigKey,
+            CliPatchKind::AppendLine => PatchOperationKind::AppendLine,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum PatchCommands {
+    /// Buat PatchPlan tanpa memodifikasi berkas target (JSON)
+    Plan {
+        #[arg(long)]
+        target: String,
+        #[arg(long, value_enum, default_value_t = CliOwnership::UserOwnedConfig)]
+        ownership: CliOwnership,
+        #[arg(long, value_enum)]
+        kind: CliPatchKind,
+        #[arg(long, default_value = "Controlled config/fixture update")]
+        description: String,
+        #[arg(long)]
+        pattern: Option<String>,
+        #[arg(long)]
+        replacement: Option<String>,
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long)]
+        value: Option<String>,
+        #[arg(long)]
+        out: Option<String>,
+    },
+    /// Validasi PatchPlan dan otorisasi sebelum eksekusi (JSON)
+    Validate {
+        #[arg(long)]
+        plan: String,
+        #[arg(long, value_enum, default_value_t = CliOperationMode::ReadOnly)]
+        mode: CliOperationMode,
+        #[arg(long)]
+        confirm: bool,
+        #[arg(long, default_value = "cli-user")]
+        confirmed_by: String,
+        #[arg(long, default_value = "authorized-local-config")]
+        scope: String,
+    },
+    /// Terapkan PatchPlan secara atomik dengan otorisasi eksplisit & backup (JSON)
+    Apply {
+        #[arg(long)]
+        plan: String,
+        #[arg(long, value_enum, default_value_t = CliOperationMode::ReadOnly)]
+        mode: CliOperationMode,
+        #[arg(long)]
+        confirm: bool,
+        #[arg(long, default_value = "cli-user")]
+        confirmed_by: String,
+        #[arg(long, default_value = "authorized-local-config")]
+        scope: String,
+        #[arg(long, default_value = ".vti_backups")]
+        backup_dir: String,
+        #[arg(long, default_value = ".vti_audit/audit_log.jsonl")]
+        audit_log: String,
+    },
+    /// Rollback berkas target dari backup yang tervalidasi (JSON)
+    Rollback {
+        #[arg(long)]
+        backup_id: String,
+        #[arg(long, default_value = ".vti_backups")]
+        backup_dir: String,
+        #[arg(long, default_value = ".vti_audit/audit_log.jsonl")]
+        audit_log: String,
+    },
+    /// Tampilkan riwayat audit trail Controlled Patch (JSON)
+    History {
+        #[arg(long, default_value = ".vti_audit/audit_log.jsonl")]
+        audit_log: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum RuntimeCommands {
+    /// Amati modul TLS/QUIC, resolusi simbol ELF, dan korelasi soket secara read-only (JSON)
+    Observe {
+        #[arg(long)]
+        target_pkg: Option<String>,
+        #[arg(long = "lib", value_name = "SO_NAME")]
+        lib: Vec<String>,
+        #[arg(long)]
+        out: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -124,7 +285,7 @@ fn main() {
 
     match cli.command {
         Commands::Version => {
-            println!("{} v{} (PHASE_1_READ_ONLY)", TOOL_NAME, TOOL_VERSION);
+            println!("{} v{} (PHASE_3_DUAL_MODE_DEFAULT_READ_ONLY)", TOOL_NAME, TOOL_VERSION);
         }
         Commands::Environment { json } => {
             let (env_info, check) = environment::collect();
@@ -365,6 +526,212 @@ fn main() {
                 ReportFormat::Markdown => report_to_markdown(&report),
             };
             write_or_print(&rendered, out.as_deref());
+        }
+        Commands::Mode { mode, confirm } => {
+            let op_mode: OperationMode = mode.into();
+            if op_mode == OperationMode::ControlledPatch && !confirm {
+                let err_json = serde_json::json!({
+                    "error": true,
+                    "code": "UNAUTHORIZED_MODE",
+                    "default_mode": "READ_ONLY",
+                    "requested_mode": op_mode.as_str(),
+                    "message": "CONTROLLED_PATCH memerlukan flag --confirm eksplisit"
+                });
+                println!("{}", serde_json::to_string_pretty(&err_json).unwrap());
+                process::exit(2);
+            }
+            let payload = serde_json::json!({
+                "default_mode": "READ_ONLY",
+                "active_mode": op_mode.as_str(),
+                "confirmed": confirm,
+                "policy": {
+                    "auto_patch_on_startup": false,
+                    "third_party_tls_modification_allowed": false,
+                    "requires_explicit_confirmation": true
+                }
+            });
+            println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+        }
+        Commands::Patch { action } => match action {
+            PatchCommands::Plan {
+                target,
+                ownership,
+                kind,
+                description,
+                pattern,
+                replacement,
+                key,
+                value,
+                out,
+            } => {
+                let op = PatchOperation {
+                    operation_id: "op_1".to_string(),
+                    kind: kind.into(),
+                    description,
+                    target_pattern: pattern,
+                    replacement,
+                    config_key: key,
+                    config_value: value,
+                };
+                match create_patch_plan(
+                    OperationMode::ReadOnly,
+                    Path::new(&target),
+                    ownership.into(),
+                    vec![op],
+                ) {
+                    Ok(plan) => {
+                        let json = serde_json::to_string_pretty(&plan).unwrap();
+                        write_or_print(&json, out.as_deref());
+                    }
+                    Err(e) => {
+                        print_json_error(e.code(), &e.to_string());
+                        process::exit(2);
+                    }
+                }
+            }
+            PatchCommands::Validate {
+                plan,
+                mode,
+                confirm,
+                confirmed_by,
+                scope,
+            } => {
+                let plan_obj = load_plan_or_exit(&plan);
+                let auth = PatchAuthorization {
+                    authorization_id: format!("auth_{}", now_epoch_secs()),
+                    mode: mode.into(),
+                    user_confirmed: confirm,
+                    ownership: plan_obj.ownership,
+                    authorized_scope: scope,
+                    confirmed_by,
+                    issued_at_epoch_secs: now_epoch_secs(),
+                };
+                match validate_patch_plan(&plan_obj, &auth) {
+                    Ok(()) => {
+                        let out = serde_json::json!({
+                            "valid": true,
+                            "plan_id": plan_obj.plan_id,
+                            "mode": auth.mode.as_str(),
+                            "sha256_before": plan_obj.sha256_before,
+                            "message": "PatchPlan dan otorisasi valid tanpa konflik"
+                        });
+                        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                    }
+                    Err(e) => {
+                        print_json_error(e.code(), &e.to_string());
+                        process::exit(2);
+                    }
+                }
+            }
+            PatchCommands::Apply {
+                plan,
+                mode,
+                confirm,
+                confirmed_by,
+                scope,
+                backup_dir,
+                audit_log,
+            } => {
+                let plan_obj = load_plan_or_exit(&plan);
+                let auth = PatchAuthorization {
+                    authorization_id: format!("auth_{}", now_epoch_secs()),
+                    mode: mode.into(),
+                    user_confirmed: confirm,
+                    ownership: plan_obj.ownership,
+                    authorized_scope: scope,
+                    confirmed_by,
+                    issued_at_epoch_secs: now_epoch_secs(),
+                };
+                match apply_patch_plan(
+                    &plan_obj,
+                    &auth,
+                    Path::new(&backup_dir),
+                    Path::new(&audit_log),
+                ) {
+                    Ok(res) => {
+                        println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                    }
+                    Err(e) => {
+                        print_json_error(e.code(), &e.to_string());
+                        process::exit(2);
+                    }
+                }
+            }
+            PatchCommands::Rollback {
+                backup_id,
+                backup_dir,
+                audit_log,
+            } => match rollback_from_backup(
+                Path::new(&backup_dir),
+                &backup_id,
+                Path::new(&audit_log),
+            ) {
+                Ok(res) => {
+                    println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                }
+                Err(e) => {
+                    print_json_error(e.code(), &e.to_string());
+                    process::exit(1);
+                }
+            },
+            PatchCommands::History { audit_log } => {
+                match read_audit_history(Path::new(&audit_log)) {
+                    Ok(entries) => {
+                        let payload = serde_json::json!({
+                            "audit_log": audit_log,
+                            "count": entries.len(),
+                            "entries": entries
+                        });
+                        println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+                    }
+                    Err(e) => {
+                        print_json_error(e.code(), &e.to_string());
+                        process::exit(1);
+                    }
+                }
+            }
+        },
+        Commands::Runtime { action } => match action {
+            RuntimeCommands::Observe {
+                target_pkg,
+                lib,
+                out,
+            } => match runtime_tls::observe_runtime_tls(target_pkg.as_deref(), &lib, &cancel) {
+                Ok(obs) => {
+                    let json = serde_json::to_string_pretty(&obs).unwrap();
+                    write_or_print(&json, out.as_deref());
+                }
+                Err(e) => {
+                    print_json_error(e.code(), &e.to_string());
+                    process::exit(1);
+                }
+            },
+        },
+    }
+}
+
+fn print_json_error(code: &str, msg: &str) {
+    let err = serde_json::json!({
+        "error": true,
+        "code": code,
+        "message": msg
+    });
+    println!("{}", serde_json::to_string_pretty(&err).unwrap());
+}
+
+fn load_plan_or_exit(path: &str) -> PatchPlan {
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            print_json_error("IO_ERROR", &format!("Gagal membaca PatchPlan '{}': {}", path, e));
+            process::exit(1);
+        }
+    };
+    match serde_json::from_str::<PatchPlan>(&raw) {
+        Ok(p) => p,
+        Err(e) => {
+            print_json_error("PARSE_ERROR", &format!("PatchPlan JSON tidak valid: {}", e));
+            process::exit(1);
         }
     }
 }

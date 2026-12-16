@@ -15,6 +15,6 @@ Panduan wajib untuk setiap agent / kontributor yang memodifikasi repositori ini.
 
 ## 2. Prinsip Arsitektur
 
-- **100% Read-Only**: `vti-core` hanya melakukan inspeksi diagnostik read-only. Jangan menambahkan fitur modifikasi APK, patching biner, atau perubahan konfigurasi TLS target.
+- **Mode Default `READ_ONLY`**: Aplikasi dan CLI selalu memulai dalam mode `READ_ONLY`. Mode `CONTROLLED_PATCH` hanya boleh aktif atas otorisasi dan konfirmasi eksplisit pengguna, dan hanya untuk konfigurasi/test fixture milik sendiri (bukan binary/APK pihak ketiga maupun modifikasi verifikasi TLS/pinning).
 - **Root Opsional**: Eksekusi `su` / elevated mode hanya boleh berjalan jika diaktifkan secara eksplisit oleh pengguna melalui pengaturan.
 - **Sinkronisasi**: Jalankan `git pull` sebelum memulai pekerjaan jika bekerja dari lingkungan lokal yang terhubung ke remote.
