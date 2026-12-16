@@ -677,12 +677,29 @@ pub enum RuntimeEvidenceStatus {
     AccessDenied,
 }
 
+/// Sumber observasi modul/simbol runtime (Phase 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObservationSource {
+    ProcMaps,
+    ElfStatic,
+    FridaMetadata,
+    #[default]
+    Unknown,
+}
+
 /// Hasil resolusi satu simbol target TLS/QUIC pada ELF atau mapping runtime.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ObservedTlsSymbol {
     pub symbol_name: String,
     pub resolved_in_elf: bool,
     pub symbol_offset: Option<String>,
+    #[serde(default)]
+    pub static_discovered: bool,
+    #[serde(default)]
+    pub runtime_availability: RuntimeEvidenceStatus,
+    #[serde(default)]
+    pub runtime_address: Option<String>,
     pub runtime_invocation_status: RuntimeEvidenceStatus,
     pub callback_observed: RuntimeEvidenceStatus,
     pub quic_api_observed: RuntimeEvidenceStatus,
@@ -699,12 +716,22 @@ pub struct NetworkSocketCorrelation {
     pub uid: Option<u32>,
 }
 
-/// Observasi per modul library target runtime (mis. `libsscronet.so`, `libttboringssl.so`, `libttcrypto.so`).
+/// Observasi per modul library target runtime (Phase 2D & Phase 4).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimeTlsModuleObservation {
     pub library_name: String,
     pub resolved_path: Option<String>,
     pub owner_pid: Option<u32>,
+    #[serde(default)]
+    pub base_address: Option<String>,
+    #[serde(default)]
+    pub mapping_size_bytes: u64,
+    #[serde(default)]
+    pub elf_architecture: Option<String>,
+    #[serde(default)]
+    pub timestamp_epoch_secs: u64,
+    #[serde(default)]
+    pub observation_source: ObservationSource,
     pub mapping_ranges: Vec<String>,
     pub stack_type: TlsStackType,
     pub handshake_status: RuntimeEvidenceStatus,
@@ -714,7 +741,20 @@ pub struct RuntimeTlsModuleObservation {
     pub error_code: Option<String>,
 }
 
-/// Laporan lengkap Runtime TLS Observer (Phase 2D — 100% Read-Only).
+/// Ringkasan diagnostik Frida metadata-only (Phase 4) yang memisahkan enumerasi modul
+/// dari observasi pemanggilan fungsi (tidak pernah memodifikasi verifikasi TLS/memori).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FridaRuntimeDiagnosticSummary {
+    pub frida_server_status: String,
+    pub module_enumeration_status: RuntimeEvidenceStatus,
+    pub function_invocation_status: RuntimeEvidenceStatus,
+    pub metadata_only_enforced: bool,
+    pub observer_errors: Vec<String>,
+    pub timed_out: bool,
+    pub limitations: Vec<String>,
+}
+
+/// Laporan lengkap Runtime TLS Observer (Phase 2D & Phase 4 — 100% Read-Only).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimeTlsObservation {
     pub tool: String,
@@ -724,8 +764,16 @@ pub struct RuntimeTlsObservation {
     pub timestamp_epoch_secs: u64,
     pub target_package: Option<String>,
     pub target_pid: Option<u32>,
+    #[serde(default)]
+    pub evidence_source: String,
     pub stack_differences_summary: String,
     pub modules: Vec<RuntimeTlsModuleObservation>,
     pub socket_correlations: Vec<NetworkSocketCorrelation>,
+    #[serde(default)]
+    pub frida_diagnostic: Option<FridaRuntimeDiagnosticSummary>,
+    #[serde(default)]
+    pub errors: Vec<String>,
+    #[serde(default)]
+    pub limitations: Vec<String>,
     pub warnings: Vec<String>,
 }

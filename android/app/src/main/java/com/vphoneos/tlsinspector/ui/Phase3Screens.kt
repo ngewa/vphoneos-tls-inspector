@@ -301,20 +301,74 @@ fun RollbackHistoryScreen(vm: InspectorViewModel) {
 
 @Composable
 fun RuntimeObserverScreen(vm: InspectorViewModel) {
+    val parsedObs = remember(vm.runtimeObserveJson) {
+        vm.runtimeObserveJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Runtime TLS Observer (Phase 2D)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Runtime TLS Observer (Phase 4)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "100% Read-Only: Mengamati mapping modul, resolusi simbol ELF (SSL_do_handshake, SSL_CTX_set_custom_verify, QUIC API), dan korelasi soket TCP/UDP. Melaporkan UNKNOWN bila bukti runtime tidak tersedia.",
+            "100% Read-Only (Metadata-Only): Mengamati mapping modul (/proc/PID/maps), base address, ukuran mapping, arsitektur ELF, simbol TLS/QUIC (statis vs runtime), korelasi soket TCP/UDP, dan status Frida.",
             style = MaterialTheme.typography.bodySmall
         )
         Button(onClick = { vm.runRuntimeTlsObserver() }, enabled = !vm.isPhase3Busy) {
             Text(if (vm.isPhase3Busy) "Mengamati..." else "Jalankan Observasi Runtime")
         }
         vm.phase3Error?.let { Phase3WarningBanner(it) }
-        vm.runtimeObserveJson?.let { Phase3CodeCard("Laporan Runtime TLS Observer", it) }
+        parsedObs?.let { obs ->
+            val fridaDiag = obs.optJSONObject("frida_diagnostic")
+            Phase3CodeCard(
+                "Status Observasi & Sumber Bukti",
+                buildString {
+                    appendLine("PID Target: ${if (obs.isNull("target_pid")) "-" else obs.optInt("target_pid")}")
+                    appendLine("Timestamp: ${obs.optLong("timestamp_epoch_secs")}")
+                    appendLine("Evidence Source: ${obs.optString("evidence_source", "-")}")
+                    if (fridaDiag != null) {
+                        appendLine("Frida Server: ${fridaDiag.optString("frida_server_status")}")
+                        appendLine("Module Enumeration: ${fridaDiag.optString("module_enumeration_status")}")
+                        append("Function Invocation: ${fridaDiag.optString("function_invocation_status")}")
+                    }
+                }
+            )
+            val modules = obs.optJSONArray("modules")
+            if (modules != null && modules.length() > 0) {
+                val modSummary = buildString {
+                    for (i in 0 until modules.length()) {
+                        val m = modules.getJSONObject(i)
+                        val syms = m.optJSONArray("symbols")
+                        var staticCount = 0
+                        if (syms != null) {
+                            for (j in 0 until syms.length()) {
+                                if (syms.getJSONObject(j).optBoolean("static_discovered", false)) staticCount++
+                            }
+                        }
+                        appendLine("• ${m.optString("library_name")} [${m.optString("observation_source")}]")
+                        appendLine("  PID=${if (m.isNull("owner_pid")) "-" else m.optInt("owner_pid")} | Base=${m.optString("base_address", "-")} | Size=${m.optLong("mapping_size_bytes")}B | Arch=${m.optString("elf_architecture", "-")}")
+                        appendLine("  Path=${m.optString("resolved_path", "-")}")
+                        appendLine("  Simbol Statis=$staticCount/${syms?.length() ?: 0} | Handshake=${m.optString("handshake_status")}")
+                    }
+                }.trimEnd()
+                Phase3CodeCard("Inventaris Modul & Simbol TLS", modSummary)
+            }
+            val lims = obs.optJSONArray("limitations")
+            val errs = obs.optJSONArray("errors")
+            if ((lims != null && lims.length() > 0) || (errs != null && errs.length() > 0)) {
+                val errLimText = buildString {
+                    if (errs != null && errs.length() > 0) {
+                        appendLine("Errors:")
+                        for (i in 0 until errs.length()) appendLine("  - ${errs.getString(i)}")
+                    }
+                    if (lims != null && lims.length() > 0) {
+                        appendLine("Limitations:")
+                        for (i in 0 until lims.length()) appendLine("  - ${lims.getString(i)}")
+                    }
+                }.trimEnd()
+                Phase3CodeCard("Errors & Limitations", errLimText)
+            }
+        }
+        vm.runtimeObserveJson?.let { Phase3CodeCard("Laporan JSON Lengkap", it) }
     }
 }
 
