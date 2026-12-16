@@ -375,15 +375,37 @@ fun RuntimeObserverScreen(vm: InspectorViewModel) {
 @Composable
 fun AuditLogViewerScreen(vm: InspectorViewModel) {
     LaunchedEffect(Unit) { vm.refreshAuditHistory() }
+    val entries = remember(vm.auditHistoryJson) {
+        val list = mutableListOf<JSONObject>()
+        vm.auditHistoryJson?.let { raw ->
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) list.add(arr.getJSONObject(i))
+            }
+        }
+        list
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("Audit Log Viewer", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Button(onClick = { vm.refreshAuditHistory() }) { Text("Muat Ulang Audit Log") }
-        Phase3CodeCard(
-            "Riwayat Audit (Tersanitasi)",
-            vm.auditHistoryJson ?: "Belum ada entri audit log."
-        )
+        vm.phase3Error?.let { Phase3WarningBanner(it) }
+        if (entries.isEmpty()) {
+            Phase3CodeCard("Status Audit Log", "Belum ada entri audit log. Ubah mode atau jalankan Patch Plan untuk mencatat entri baru.")
+        } else {
+            entries.reversed().forEach { e ->
+                Phase3CodeCard(
+                    "${e.optString("action")} [${e.optString("status")}]",
+                    buildString {
+                        appendLine("ID: ${e.optString("entry_id")}")
+                        appendLine("Mode: ${e.optString("mode")} | Epoch: ${e.optLong("timestamp_epoch_secs")}")
+                        if (!e.isNull("target_path")) appendLine("Target: ${e.optString("target_path")}")
+                        append("Detail: ${e.optString("details")}")
+                    }
+                )
+            }
+        }
     }
 }

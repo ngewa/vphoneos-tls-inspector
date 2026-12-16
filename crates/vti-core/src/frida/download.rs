@@ -67,26 +67,86 @@ pub fn download_frida_artifact(
     })
 }
 
-/// Mengekstrak berkas `.xz` menggunakan `xz -d -k -f` ke berkas biner tujuan.
+/// Mengekstrak berkas `.xz` secara native menggunakan pure-Rust `lzma_rs` tanpa membutuhkan biner `xz` eksternal.
 pub fn decompress_xz_artifact(xz_path: &Path, out_bin_path: &Path) -> Result<(), VtiError> {
-    let status = Command::new("xz")
-        .args(["-d", "-k", "-f", &xz_path.display().to_string()])
-        .status()
-        .map_err(|e| VtiError::Io(format!("Gagal menjalankan xz: {}", e)))?;
-
-    if !status.success() {
-        return Err(VtiError::Io(format!(
-            "Dekompresi xz gagal untuk '{}'",
-            xz_path.display()
-        )));
+    if let Some(parent) = out_bin_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| VtiError::from_io(&parent.display().to_string(), e))?;
+        }
     }
+    let in_file = fs::File::open(xz_path)
+        .map_err(|e| VtiError::from_io(&xz_path.display().to_string(), e))?;
+    let mut reader = std::io::BufReader::new(in_file);
+    let mut out_file = fs::File::create(out_bin_path)
+        .map_err(|e| VtiError::from_io(&out_bin_path.display().to_string(), e))?;
 
-    let decompressed = xz_path.with_extension("");
-    if decompressed != out_bin_path && decompressed.exists() {
-        fs::rename(&decompressed, out_bin_path)
-            .map_err(|e| VtiError::from_io(&out_bin_path.display().to_string(), e))?;
-    }
+    lzma_rs::xz_decompress(&mut reader, &mut out_file).map_err(|e| {
+        let _ = fs::remove_file(out_bin_path);
+        VtiError::Parse(format!(
+            "Dekompresi XZ gagal untuk '{}': {}",
+            xz_path.display(),
+            e
+        ))
+    })?;
     Ok(())
+}
+
+/// Memproses artefak Frida yang sudah diunduh (mis. via HttpURLConnection di Android):
+/// auto-create folder tujuan, dekompresi `.xz` bila perlu, verifikasi SHA-256 (bila ada),
+/// dan validasi ELF64 AArch64 sebelum diizinkan untuk instalasi/eksekusi.
+pub fn prepare_downloaded_frida_artifact(
+    downloaded_path: &Path,
+    dest_bin_path: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<FridaDownloadResult, VtiError> {
+    if let Some(parent) = dest_bin_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| VtiError::from_io(&parent.display().to_string(), e))?;
+        }
+    }
+
+    let is_xz = downloaded_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("xz"))
+        .unwrap_or(false);
+
+    if is_xz {
+        if let Err(e) = decompress_xz_artifact(downloaded_path, dest_bin_path) {
+            let _ = fs::remove_file(dest_bin_path);
+            return Err(e);
+        }
+        let _ = fs::remove_file(downloaded_path);
+    } else if downloaded_path != dest_bin_path {
+        fs::copy(downloaded_path, dest_bin_path)
+            .map_err(|e| VtiError::from_io(&dest_bin_path.display().to_string(), e))?;
+    }
+
+    if let Some(exp) = expected_sha256.filter(|s| !s.trim().is_empty()) {
+        if let Err(e) = verify_sha256(dest_bin_path, exp) {
+            let _ = fs::remove_file(dest_bin_path);
+            return Err(e);
+        }
+    }
+
+    if let Err(e) = crate::frida::integrity::validate_arm64_elf(dest_bin_path) {
+        let _ = fs::remove_file(dest_bin_path);
+        return Err(e);
+    }
+
+    let actual_sha = sha256_file_bounded(dest_bin_path, MAX_FRIDA_BINARY_BYTES)?;
+    let size_bytes = fs::metadata(dest_bin_path)
+        .map_err(|e| VtiError::from_io(&dest_bin_path.display().to_string(), e))?
+        .len();
+
+    Ok(FridaDownloadResult {
+        downloaded_path: dest_bin_path.display().to_string(),
+        sha256_actual: actual_sha,
+        size_bytes,
+        verified: true,
+    })
 }
 
 /// Mengunduh rilis resmi Frida Server (`.xz` atau biner langsung) dari URL HTTPS GitHub resmi,

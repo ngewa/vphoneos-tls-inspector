@@ -34,4 +34,10 @@ object FridaBridge {
     external fun nativeGetStatus(installDir: String): String
     external fun nativeReadLogs(installDir: String, maxLines: Int): String
     external fun nativeDownloadLatestOfficial(destBinPath: String): String
+    external fun nativeParseReleaseJson(jsonStr: String): String
+    external fun nativePrepareDownloadedArtifact(
+        downloadedPath: String,
+        destBinPath: String,
+        expectedSha256: String
+    ): String
 }
