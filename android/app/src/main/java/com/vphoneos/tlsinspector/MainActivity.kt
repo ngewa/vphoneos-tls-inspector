@@ -738,75 +738,19 @@ fun ReportsScreen(
 fun SettingsScreen(vm: InspectorViewModel) {
     val context = LocalContext.current
     var showAppPicker by remember { mutableStateOf(false) }
-    var appQuery by remember { mutableStateOf("") }
 
     if (showAppPicker) {
-        val installedApps = remember(context) {
-            val pm = context.packageManager
-            pm.getInstalledApplications(0)
-                .map { app ->
-                    val label = pm.getApplicationLabel(app).toString()
-                    val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                    Triple(label, app.packageName, isSystem)
-                }
-                .sortedWith(compareBy<Triple<String, String, Boolean>> { it.third }.thenBy { it.first.lowercase() })
-        }
-        val filteredApps = installedApps.filter { (label, pkg, _) ->
-            appQuery.isBlank() || label.contains(appQuery, ignoreCase = true) || pkg.contains(appQuery, ignoreCase = true)
-        }
-        AlertDialog(
-            onDismissRequest = { showAppPicker = false },
-            title = { Text("Pilih Aplikasi Target") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = appQuery,
-                        onValueChange = { appQuery = it },
-                        label = { Text("Cari nama / package") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                        items(filteredApps.size) { idx ->
-                            val (label, pkg, isSystem) = filteredApps[idx]
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        vm.updateTargetPackageFilter(pkg)
-                                        showAppPicker = false
-                                    }
-                                    .padding(vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = if (isSystem) "$label (Sistem)" else label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = pkg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            HorizontalDivider()
-                        }
-                    }
-                }
+        AppPickerDialog(
+            selectedPackage = vm.targetPackageFilter,
+            onSelectPackage = { pkg ->
+                vm.updateTargetPackageFilter(pkg)
+                showAppPicker = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.updateTargetPackageFilter("")
-                    showAppPicker = false
-                }) { Text("Reset") }
+            onReset = {
+                vm.updateTargetPackageFilter("")
+                showAppPicker = false
             },
-            dismissButton = {
-                TextButton(onClick = { showAppPicker = false }) { Text("Tutup") }
-            }
+            onDismiss = { showAppPicker = false }
         )
     }
 
