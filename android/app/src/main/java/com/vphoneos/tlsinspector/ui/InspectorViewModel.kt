@@ -532,6 +532,8 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
         private set
     var reportV2Json by mutableStateOf<String?>(null)
         private set
+    var reportV2Markdown by mutableStateOf<String?>(null)
+        private set
 
     fun runDeepAnalysis() {
         if (isPhase5Busy) return
@@ -603,14 +605,71 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
         phase5Error = null
         viewModelScope.launch {
             try {
-                reportV2Json = withContext(Dispatchers.IO) {
-                    VtiBridge.nativeRunDiagnosticReportV2(targetPackageFilter.trim(), reqableOutcome, false)
+                val pkg = targetPackageFilter.trim()
+                val json = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRunDiagnosticReportV2(pkg, reqableOutcome, false)
                 }
+                val md = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRunDiagnosticReportV2(pkg, reqableOutcome, true)
+                }
+                reportV2Json = json
+                reportV2Markdown = md
             } catch (t: Throwable) {
                 phase5Error = t.message
             } finally {
                 isPhase5Busy = false
             }
         }
+    }
+
+    fun buildPhase3ReportJson(): String {
+        val obj = JSONObject().apply {
+            put("phase", "PHASE_3_CONTROLLED_PATCH_AND_AUDIT")
+            put("operation_mode", operationMode)
+            put("target_package_filter", targetPackageFilter.trim())
+            put("patch_target_path", patchTargetPath)
+            put("patch_ownership", patchOwnership)
+            put("patch_plan", patchPlanJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject.NULL)
+            put("patch_execution", patchExecutionJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject.NULL)
+            put("rollback_result", rollbackJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject.NULL)
+            put("runtime_tls_observer", runtimeObserveJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject.NULL)
+            put("backups", backupsJson ?: "[]")
+            put("audit_history", auditHistoryJson ?: "[]")
+        }
+        return obj.toString(2)
+    }
+
+    fun buildPhase3ReportMarkdown(): String = buildString {
+        appendLine("# Laporan Phase 3 — Mode, Patch, Backup, Rollback & Audit Log")
+        appendLine()
+        appendLine("- **Mode Operasi**: `$operationMode`")
+        appendLine("- **Filter Paket Target**: `${targetPackageFilter.trim().ifEmpty { "(semua)" }}`")
+        appendLine("- **Target Path Patch**: `${patchTargetPath.ifBlank { "—" }}`")
+        appendLine("- **Ownership**: `$patchOwnership`")
+        appendLine()
+        appendLine("## Patch Plan")
+        appendLine("```json")
+        appendLine(patchPlanJson ?: "{}")
+        appendLine("```")
+        appendLine()
+        appendLine("## Eksekusi Patch")
+        appendLine("```json")
+        appendLine(patchExecutionJson ?: "{}")
+        appendLine("```")
+        appendLine()
+        appendLine("## Backup & Rollback")
+        appendLine("```json")
+        appendLine(rollbackJson ?: backupsJson ?: "[]")
+        appendLine("```")
+        appendLine()
+        appendLine("## Runtime TLS Observer")
+        appendLine("```json")
+        appendLine(runtimeObserveJson ?: "{}")
+        appendLine("```")
+        appendLine()
+        appendLine("## Audit Log")
+        appendLine("```json")
+        appendLine(auditHistoryJson ?: "[]")
+        appendLine("```")
     }
 }

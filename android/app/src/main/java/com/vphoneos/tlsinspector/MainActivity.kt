@@ -255,25 +255,19 @@ fun InspectorApp(vm: InspectorViewModel) {
                         ScreenTab.TlsStack -> TlsStackScreen(vm)
                         ScreenTab.Reports -> ReportsScreen(
                             vm = vm,
-                            onExportJson = {
-                                pendingExportContent = vm.reportJson
-                                exportLauncher.launch("vti_report.json")
+                            onExportJson = { fileName, content ->
+                                pendingExportContent = content
+                                exportLauncher.launch(fileName)
                             },
-                            onExportMarkdown = {
-                                pendingExportContent = vm.reportMarkdown
-                                exportLauncher.launch("vti_report.md")
+                            onExportMarkdown = { fileName, content ->
+                                pendingExportContent = content
+                                exportLauncher.launch(fileName)
                             },
-                            onCopyJson = {
-                                vm.reportJson?.let { copyToClipboard(context, "Laporan JSON", it) }
+                            onCopyText = { label, text ->
+                                copyToClipboard(context, label, text)
                             },
-                            onCopyMarkdown = {
-                                vm.reportMarkdown?.let { copyToClipboard(context, "Laporan Markdown", it) }
-                            },
-                            onShareMarkdown = {
-                                vm.reportMarkdown?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (Markdown)", it) }
-                            },
-                            onShareJson = {
-                                vm.reportJson?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (JSON)", it) }
+                            onShareText = { subject, text ->
+                                shareText(context, subject, text)
                             }
                         )
                         ScreenTab.Settings -> SettingsScreen(vm)
@@ -689,39 +683,110 @@ fun TlsStackScreen(vm: InspectorViewModel) {
 @Composable
 fun ReportsScreen(
     vm: InspectorViewModel,
-    onExportJson: () -> Unit,
-    onExportMarkdown: () -> Unit,
-    onCopyJson: () -> Unit,
-    onCopyMarkdown: () -> Unit,
-    onShareMarkdown: () -> Unit,
-    onShareJson: () -> Unit
+    onExportJson: (fileName: String, content: String) -> Unit,
+    onExportMarkdown: (fileName: String, content: String) -> Unit,
+    onCopyText: (label: String, text: String) -> Unit,
+    onShareText: (subject: String, text: String) -> Unit
 ) {
+    var selectedPhase by remember { mutableIntStateOf(0) } // 0=Phase 1-2, 1=Phase 3, 2=Phase 5-9
+    val jsonContent: String? = when (selectedPhase) {
+        0 -> vm.reportJson
+        1 -> vm.buildPhase3ReportJson()
+        else -> vm.reportV2Json
+    }
+    val mdContent: String? = when (selectedPhase) {
+        0 -> vm.reportMarkdown
+        1 -> vm.buildPhase3ReportMarkdown()
+        else -> vm.reportV2Markdown
+    }
+    val prefix = when (selectedPhase) {
+        0 -> "vti_report_phase1_2"
+        1 -> "vti_report_phase3"
+        else -> "vti_report_phase5_9"
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Laporan Diagnostik", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = selectedPhase == 0,
+                onClick = { selectedPhase = 0 },
+                label = { Text("Phase 1–2") }
+            )
+            FilterChip(
+                selected = selectedPhase == 1,
+                onClick = { selectedPhase = 1 },
+                label = { Text("Phase 3 (Patch & Audit)") }
+            )
+            FilterChip(
+                selected = selectedPhase == 2,
+                onClick = { selectedPhase = 2 },
+                label = { Text("Phase 5–9 (Lanjutan)") }
+            )
+        }
+        if (selectedPhase == 1) {
+            OutlinedButton(
+                onClick = {
+                    vm.refreshBackups()
+                    vm.refreshAuditHistory()
+                },
+                enabled = !vm.isPhase3Busy
+            ) {
+                Text("Segarkan Data Phase 3 (Backup & Audit)")
+            }
+        } else if (selectedPhase == 2) {
+            Button(
+                onClick = { vm.runDiagnosticReportV2() },
+                enabled = !vm.isPhase5Busy
+            ) {
+                Text(if (vm.isPhase5Busy) "Menghasilkan Laporan V2..." else "Buat Laporan Phase 5–9")
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onExportJson, enabled = vm.reportJson != null) { Text("Ekspor JSON") }
-            OutlinedButton(onClick = onExportMarkdown, enabled = vm.reportMarkdown != null) { Text("Ekspor Markdown") }
+            Button(
+                onClick = { jsonContent?.let { onExportJson("$prefix.json", it) } },
+                enabled = jsonContent != null
+            ) { Text("Ekspor JSON") }
+            OutlinedButton(
+                onClick = { mdContent?.let { onExportMarkdown("$prefix.md", it) } },
+                enabled = mdContent != null
+            ) { Text("Ekspor Markdown") }
         }
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(onClick = onCopyJson, enabled = vm.reportJson != null) {
+            OutlinedButton(
+                onClick = { jsonContent?.let { onCopyText("Laporan JSON", it) } },
+                enabled = jsonContent != null
+            ) {
                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Salin JSON")
             }
-            OutlinedButton(onClick = onCopyMarkdown, enabled = vm.reportMarkdown != null) {
+            OutlinedButton(
+                onClick = { mdContent?.let { onCopyText("Laporan Markdown", it) } },
+                enabled = mdContent != null
+            ) {
                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Salin Markdown")
             }
-            OutlinedButton(onClick = onShareMarkdown, enabled = vm.reportMarkdown != null) {
+            OutlinedButton(
+                onClick = { mdContent?.let { onShareText("Laporan VPhoneOS TLS Inspector (Markdown)", it) } },
+                enabled = mdContent != null
+            ) {
                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Bagikan MD")
             }
-            OutlinedButton(onClick = onShareJson, enabled = vm.reportJson != null) {
+            OutlinedButton(
+                onClick = { jsonContent?.let { onShareText("Laporan VPhoneOS TLS Inspector (JSON)", it) } },
+                enabled = jsonContent != null
+            ) {
                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Bagikan JSON")
@@ -735,7 +800,11 @@ fun ReportsScreen(
             shape = MaterialTheme.shapes.medium
         ) {
             Text(
-                text = vm.reportMarkdown ?: "Belum ada laporan. Jalankan pemindaian pada tab Dashboard atau Pemindaian.",
+                text = mdContent ?: when (selectedPhase) {
+                    0 -> "Belum ada laporan Phase 1–2. Jalankan pemindaian pada tab Dashboard atau Pemindaian."
+                    1 -> "Data Phase 3 siap diekspor."
+                    else -> "Belum ada laporan Phase 5–9. Ketuk 'Buat Laporan Phase 5–9' di atas."
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
