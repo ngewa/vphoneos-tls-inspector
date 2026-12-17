@@ -515,4 +515,102 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
             updateStatusText = "Gagal membuka installer APK: ${err.message}"
         }
     }
+
+    // =========================================================================
+    // PHASE 5-9: TLS DEEP ANALYSIS, CORRELATION, REMEDIATION & REPORT V2
+    // =========================================================================
+
+    var isPhase5Busy by mutableStateOf(false)
+        private set
+    var phase5Error by mutableStateOf<String?>(null)
+        private set
+    var deepAnalysisJson by mutableStateOf<String?>(null)
+        private set
+    var correlationJson by mutableStateOf<String?>(null)
+        private set
+    var remediationDryRunJson by mutableStateOf<String?>(null)
+        private set
+    var reportV2Json by mutableStateOf<String?>(null)
+        private set
+
+    fun runDeepAnalysis() {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                deepAnalysisJson = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeDeepAnalyzeTarget(targetPackageFilter.trim())
+                }
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
+
+    fun runEvidenceCorrelation(reqableOutcome: String = "") {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                correlationJson = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeCorrelateEvidence(targetPackageFilter.trim(), reqableOutcome)
+                }
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
+
+    fun runRemediationDryRun(
+        targetPath: String,
+        category: String,
+        ownership: String,
+        configKey: String,
+        configValue: String
+    ) {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                remediationDryRunJson = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeDryRunRemediation(
+                        targetPath.trim(),
+                        category,
+                        ownership,
+                        configKey.trim(),
+                        configValue.trim(),
+                        auditLogFilePath
+                    )
+                }
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
+
+    fun runDiagnosticReportV2(reqableOutcome: String = "") {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                reportV2Json = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRunDiagnosticReportV2(targetPackageFilter.trim(), reqableOutcome, false)
+                }
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
 }

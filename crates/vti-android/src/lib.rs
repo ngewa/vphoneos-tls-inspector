@@ -6,6 +6,7 @@ use std::sync::{Mutex, OnceLock};
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
+use vti_core::correlation::{collect_network_diagnostics_snapshot, correlate_evidence};
 use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME, TOOL_VERSION};
 use vti_core::frida::{
     collect_frida_diagnostics, discover_latest_frida_release, download_and_prepare_official_frida,
@@ -18,11 +19,17 @@ use vti_core::models::{
     PatchTargetOwnership, PermissionMode, ScanConfig,
 };
 use vti_core::patch::{
-    append_audit_entry, apply_patch_plan, create_patch_plan, list_backups, read_audit_history,
-    rollback_from_backup, validate_patch_plan,
+    append_audit_entry, apply_patch_plan, config_key_operation, create_patch_plan,
+    create_remediation_proposal, execute_remediation_proposal, list_backups, read_audit_history,
+    rollback_from_backup, validate_patch_plan, RemediationTargetCategory,
 };
 use vti_core::probes::{environment, runtime_tls};
+use vti_core::report_v2::{
+    build_diagnostic_report_v2, render_diagnostic_report_v2_markdown, RollbackSummaryInfo,
+};
 use vti_core::sys::{now_epoch_secs, CancelToken};
+use vti_core::tls_deep::{deep_analyze_elf_file, PHASE5_TARGET_LIBRARIES};
+use vti_core::verification::verify_post_remediation;
 
 static ACTIVE_CANCEL: OnceLock<Mutex<CancelToken>> = OnceLock::new();
 
@@ -671,6 +678,189 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeAppend
     ) {
         Ok(entry) => serde_json::to_string_pretty(&entry)
             .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+fn collect_deep_elf_for_target(target_pkg: &str) -> (vti_core::models::EnvironmentInfo, Vec<vti_core::models::LibraryInventoryItem>, Vec<vti_core::tls_deep::DeepElfAnalysis>) {
+    let mut cfg = ScanConfig::default();
+    if !target_pkg.trim().is_empty() {
+        cfg.target_package = Some(target_pkg.trim().to_string());
+    }
+    cfg.target_libraries = PHASE5_TARGET_LIBRARIES.iter().map(|s| s.to_string()).collect();
+    let cancel = CancelToken::new();
+    let audit = match run_audit(&cfg, &cancel) {
+        Ok(r) => r,
+        Err(_) => {
+            let (env_info, _) = environment::collect();
+            return (env_info, Vec::new(), Vec::new());
+        }
+    };
+    let mut out = Vec::new();
+    for item in &audit.libraries {
+        if item.classification == vti_core::models::LibraryClassification::Loaded {
+            if let Some(path) = &item.path {
+                if let Ok(deep) = deep_analyze_elf_file(Path::new(path)) {
+                    out.push(deep);
+                }
+            }
+        }
+    }
+    (audit.environment, audit.libraries, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeDeepAnalyzeTarget(
+    mut env: JNIEnv,
+    _class: JClass,
+    target_pkg: JString,
+) -> jstring {
+    let pkg = jstr_to_string(&mut env, &target_pkg);
+    let (_, _, analyses) = collect_deep_elf_for_target(&pkg);
+    let out = serde_json::to_string_pretty(&analyses)
+        .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()));
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeCorrelateEvidence(
+    mut env: JNIEnv,
+    _class: JClass,
+    target_pkg: JString,
+    reqable_outcome: JString,
+) -> jstring {
+    let pkg = jstr_to_string(&mut env, &target_pkg);
+    let reqable = Some(jstr_to_string(&mut env, &reqable_outcome)).filter(|s| !s.trim().is_empty());
+    let (_, _, analyses) = collect_deep_elf_for_target(&pkg);
+    let token = CancelToken::new();
+    let rt = runtime_tls::observe_runtime_tls(
+        if pkg.trim().is_empty() { None } else { Some(pkg.trim()) },
+        &[],
+        &token,
+    )
+    .ok();
+    let net = collect_network_diagnostics_snapshot(reqable);
+    let report = correlate_evidence(
+        if pkg.trim().is_empty() { "all-accessible" } else { pkg.trim() },
+        &analyses,
+        rt.as_ref(),
+        &net,
+    );
+    let out = serde_json::to_string_pretty(&report)
+        .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()));
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeRunDiagnosticReportV2(
+    mut env: JNIEnv,
+    _class: JClass,
+    target_pkg: JString,
+    reqable_outcome: JString,
+    as_markdown: jni::sys::jboolean,
+) -> jstring {
+    let pkg = jstr_to_string(&mut env, &target_pkg);
+    let pkg_label = if pkg.trim().is_empty() { "all-accessible".to_string() } else { pkg.trim().to_string() };
+    let reqable = Some(jstr_to_string(&mut env, &reqable_outcome)).filter(|s| !s.trim().is_empty());
+
+    let (env_info, inv_items, analyses) = collect_deep_elf_for_target(&pkg);
+    let token = CancelToken::new();
+    let rt = runtime_tls::observe_runtime_tls(
+        if pkg.trim().is_empty() { None } else { Some(pkg.trim()) },
+        &[],
+        &token,
+    )
+    .ok();
+    let net = collect_network_diagnostics_snapshot(reqable);
+    let corr = correlate_evidence(&pkg_label, &analyses, rt.as_ref(), &net);
+    let verify = verify_post_remediation("", "", &net, &net, None, None, rt.as_ref());
+
+    let report = build_diagnostic_report_v2(
+        &pkg_label,
+        env_info,
+        inv_items,
+        analyses,
+        rt,
+        &corr,
+        Vec::new(),
+        Vec::new(),
+        RollbackSummaryInfo {
+            available_backups: 0,
+            auto_rolled_back: false,
+            last_backup_id: None,
+        },
+        Some(verify),
+    );
+
+    let out = if as_markdown != 0 {
+        render_diagnostic_report_v2_markdown(&report)
+    } else {
+        serde_json::to_string_pretty(&report)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()))
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeDryRunRemediation(
+    mut env: JNIEnv,
+    _class: JClass,
+    target_path: JString,
+    category: JString,
+    ownership: JString,
+    config_key: JString,
+    config_value: JString,
+    audit_log_path: JString,
+) -> jstring {
+    let path_str = jstr_to_string(&mut env, &target_path);
+    let cat_str = jstr_to_string(&mut env, &category);
+    let own_str = jstr_to_string(&mut env, &ownership);
+    let key = jstr_to_string(&mut env, &config_key);
+    let val = jstr_to_string(&mut env, &config_value);
+    let a_log = jstr_to_string(&mut env, &audit_log_path);
+
+    let cat = match cat_str.as_str() {
+        "USER_OWNED_APP_CONFIG" => RemediationTargetCategory::UserOwnedAppConfig,
+        "AUTHORIZED_TEST_FIXTURE" => RemediationTargetCategory::AuthorizedTestFixture,
+        "DIAGNOSTIC_CONFIG_FILE" => RemediationTargetCategory::DiagnosticConfigFile,
+        "ANDROID_CA_TRUST_CONFIG" => RemediationTargetCategory::AndroidCaTrustConfig,
+        "VPN_PROXY_CONFIG" => RemediationTargetCategory::VpnProxyConfig,
+        "DNS_CONFIG" => RemediationTargetCategory::DnsConfig,
+        "INSPECTOR_OWNED_CONFIG" => RemediationTargetCategory::InspectorOwnedConfig,
+        _ => RemediationTargetCategory::ForbiddenThirdPartyTarget,
+    };
+
+    let op = config_key_operation("rem_op_1", "Update config key via Remediation Engine", &key, &val);
+    let proposal = create_remediation_proposal(
+        "rem_prop_1",
+        "Automated Diagnostic Config Remediation",
+        cat,
+        Path::new(&path_str),
+        parse_ownership(&own_str),
+        &format!("Set {}={} pada {}", key, val, path_str),
+        vec![op],
+    );
+    let auth = PatchAuthorization {
+        authorization_id: "dryrun_auth".to_string(),
+        mode: OperationMode::ReadOnly,
+        user_confirmed: false,
+        ownership: parse_ownership(&own_str),
+        authorized_scope: "dry-run-preview".to_string(),
+        confirmed_by: "android-ui".to_string(),
+        issued_at_epoch_secs: now_epoch_secs(),
+    };
+
+    let out = match execute_remediation_proposal(
+        &proposal,
+        &auth,
+        true,
+        false,
+        Path::new("/tmp"),
+        Path::new(&a_log),
+        |_| true,
+    ) {
+        Ok(res) => serde_json::json!({ "proposal": proposal, "outcome": res }).to_string(),
         Err(e) => error_json(e.code(), &e.to_string()),
     };
     to_jstring(&mut env, &out)

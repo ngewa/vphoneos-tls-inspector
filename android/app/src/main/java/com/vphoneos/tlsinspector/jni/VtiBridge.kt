@@ -60,4 +60,21 @@ object VtiBridge {
         status: String,
         details: String
     ): String
+
+    // Phase 5-9: TLS Deep Analysis, Evidence Correlation, Remediation & Diagnostic Report V2
+    external fun nativeDeepAnalyzeTarget(targetPkg: String): String
+    external fun nativeCorrelateEvidence(targetPkg: String, reqableOutcome: String): String
+    external fun nativeRunDiagnosticReportV2(
+        targetPkg: String,
+        reqableOutcome: String,
+        asMarkdown: Boolean
+    ): String
+    external fun nativeDryRunRemediation(
+        targetPath: String,
+        category: String,
+        ownership: String,
+        configKey: String,
+        configValue: String,
+        auditLogPath: String
+    ): String
 }

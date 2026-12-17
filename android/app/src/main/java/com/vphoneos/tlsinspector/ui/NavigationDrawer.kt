@@ -76,6 +76,17 @@ val AppDrawerGroups: List<DrawerMenuGroup> = listOf(
         )
     ),
     DrawerMenuGroup(
+        key = "diagnostik_lanjutan",
+        title = "Diagnostik Lanjutan (Phase 5-9)",
+        items = listOf(
+            DrawerMenuItem(ScreenTab.TlsDeep, "TLS Deep Analysis", Icons.Default.Analytics),
+            DrawerMenuItem(ScreenTab.EvidenceExp, "Evidence Explorer", Icons.Default.Hub),
+            DrawerMenuItem(ScreenTab.RootCause, "Root Cause", Icons.Default.BugReport),
+            DrawerMenuItem(ScreenTab.Remediation, "Remediation Center", Icons.Default.AutoFixHigh),
+            DrawerMenuItem(ScreenTab.BeforeAfter, "Before / After", Icons.Default.Compare)
+        )
+    ),
+    DrawerMenuGroup(
         key = "sistem",
         title = "Sistem",
         items = listOf(

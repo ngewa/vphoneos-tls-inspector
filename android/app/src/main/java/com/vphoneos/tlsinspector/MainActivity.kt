@@ -58,7 +58,12 @@ enum class ScreenTab(val label: String) {
     RollbackHist("Rollback"),
     RuntimeObs("Runtime TLS"),
     AuditLog("Audit Log"),
-    FridaMgr("Frida")
+    FridaMgr("Frida"),
+    TlsDeep("TLS Deep Analysis"),
+    EvidenceExp("Evidence Explorer"),
+    RootCause("Root Cause"),
+    Remediation("Remediation Center"),
+    BeforeAfter("Before / After")
 }
 
 class MainActivity : ComponentActivity() {
@@ -84,11 +89,13 @@ fun InspectorApp(vm: InspectorViewModel) {
     var expRingkasan by rememberSaveable { mutableStateOf(true) }
     var expDiagnostik by rememberSaveable { mutableStateOf(true) }
     var expFridaPatch by rememberSaveable { mutableStateOf(true) }
+    var expDiagLanjut by rememberSaveable { mutableStateOf(true) }
     var expSistem by rememberSaveable { mutableStateOf(true) }
     val expandedGroups = mapOf(
         "ringkasan" to expRingkasan,
         "diagnostik" to expDiagnostik,
         "frida_patch" to expFridaPatch,
+        "diagnostik_lanjutan" to expDiagLanjut,
         "sistem" to expSistem
     )
 
@@ -169,6 +176,7 @@ fun InspectorApp(vm: InspectorViewModel) {
                         "ringkasan" -> expRingkasan = !expRingkasan
                         "diagnostik" -> expDiagnostik = !expDiagnostik
                         "frida_patch" -> expFridaPatch = !expFridaPatch
+                        "diagnostik_lanjutan" -> expDiagLanjut = !expDiagLanjut
                         "sistem" -> expSistem = !expSistem
                     }
                 },
@@ -279,6 +287,11 @@ fun InspectorApp(vm: InspectorViewModel) {
                         ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
                         ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
                         ScreenTab.FridaMgr -> FridaManagerScreen()
+                        ScreenTab.TlsDeep -> TlsDeepAnalysisScreen(vm)
+                        ScreenTab.EvidenceExp -> EvidenceExplorerScreen(vm)
+                        ScreenTab.RootCause -> RootCauseAnalysisScreen(vm)
+                        ScreenTab.Remediation -> RemediationCenterScreen(vm)
+                        ScreenTab.BeforeAfter -> BeforeAfterComparisonScreen(vm)
                     }
                 }
             }

@@ -8,6 +8,7 @@ pub mod audit;
 pub mod backup;
 pub mod executor;
 pub mod plan;
+pub mod remediation;
 pub mod rollback;
 pub mod validation;
 
@@ -17,6 +18,11 @@ pub use audit::{append_audit_entry, read_audit_history, sanitize_audit_text};
 pub use backup::{create_backup, list_backups, validate_backup};
 pub use executor::apply_patch_plan;
 pub use plan::create_patch_plan;
+pub use remediation::{
+    classify_remediation_risk, config_key_operation, create_remediation_proposal,
+    execute_remediation_proposal, RemediationExecutionOutcome, RemediationProposal,
+    RemediationRisk, RemediationTargetCategory,
+};
 pub use rollback::rollback_from_backup;
 pub use validation::{validate_authorization, validate_patch_plan, validate_target_policy};
 
