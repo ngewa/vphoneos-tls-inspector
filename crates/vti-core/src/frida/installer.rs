@@ -102,7 +102,8 @@ pub fn install_frida_binary(
             )));
         }
         let cmd = format!(
-            "mkdir -p '{}' && cp '{}' '{}' && chmod 700 '{}'",
+            "mkdir -p '{}' && chmod 755 '{}' && cp '{}' '{}' && chmod 700 '{}'",
+            install_dir.display(),
             install_dir.display(),
             verified_src.display(),
             dest_bin.display(),

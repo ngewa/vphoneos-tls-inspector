@@ -184,7 +184,42 @@ pub fn start_frida_server(
     }
 
     // Tolak eksekusi bila verifikasi SHA-256 atau ELF64 AArch64 gagal.
-    verify_frida_binary_integrity(&paths.binary_path, expected_sha256)?;
+    match verify_frida_binary_integrity(&paths.binary_path, expected_sha256) {
+        Ok(_) => {}
+        Err(VtiError::PermissionDenied(_)) if use_root => {
+            let expected = expected_sha256.trim().to_ascii_lowercase();
+            if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(VtiError::InvalidInput(
+                    "Format SHA-256 yang diharapkan tidak valid (harus 64 karakter hex)".to_string(),
+                ));
+            }
+            let out = Command::new("su")
+                .args(["-c", &format!("sha256sum '{}'", paths.binary_path.display())])
+                .output()
+                .map_err(|e| VtiError::Io(format!("Gagal verifikasi SHA-256 via su: {}", e)))?;
+            if !out.status.success() {
+                return Err(VtiError::Io(format!(
+                    "Verifikasi SHA-256 via su gagal (exit={:?})",
+                    out.status.code()
+                )));
+            }
+            let actual = String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if actual != expected {
+                return Err(VtiError::ValidationFailed(format!(
+                    "Checksum SHA-256 tidak cocok untuk '{}': diharapkan={}, aktual={}",
+                    paths.binary_path.display(),
+                    expected,
+                    actual
+                )));
+            }
+        }
+        Err(e) => return Err(e),
+    }
 
     let current = get_frida_status(paths);
     if current.status == FridaServerStatus::Running {
@@ -194,16 +229,8 @@ pub fn start_frida_server(
         )));
     }
 
-    fs::create_dir_all(&paths.install_dir)
-        .map_err(|e| VtiError::from_io(&paths.install_dir.display().to_string(), e))?;
-
-    let stdout_file = File::create(&paths.stdout_log)
-        .map_err(|e| VtiError::from_io(&paths.stdout_log.display().to_string(), e))?;
-    let stderr_file = File::create(&paths.stderr_log)
-        .map_err(|e| VtiError::from_io(&paths.stderr_log.display().to_string(), e))?;
-
     // Bind HANYA pada loopback 127.0.0.1:27042 — jangan ekspos ke jaringan publik.
-    let child = if use_root {
+    let pid: u32 = if use_root {
         let (root_ok, note) = check_vphoneos_root_available(true);
         if !root_ok {
             return Err(VtiError::PermissionDenied(format!(
@@ -212,26 +239,49 @@ pub fn start_frida_server(
             )));
         }
         let cmd = format!(
-            "'{}' -l {}",
+            "mkdir -p '{}' && chmod 755 '{}' && nohup '{}' -l {} > '{}' 2> '{}' </dev/null & echo $!",
+            paths.install_dir.display(),
+            paths.install_dir.display(),
             paths.binary_path.display(),
-            FRIDA_DEFAULT_LISTEN_ADDR
+            FRIDA_DEFAULT_LISTEN_ADDR,
+            paths.stdout_log.display(),
+            paths.stderr_log.display()
         );
-        Command::new("su")
+        let out = Command::new("su")
             .args(["-c", &cmd])
-            .stdout(Stdio::from(stdout_file))
-            .stderr(Stdio::from(stderr_file))
-            .spawn()
-            .map_err(|e| VtiError::Io(format!("Gagal menjalankan frida-server via su: {}", e)))?
+            .output()
+            .map_err(|e| VtiError::Io(format!("Gagal menjalankan frida-server via su: {}", e)))?;
+        if !out.status.success() {
+            return Err(VtiError::Io(format!(
+                "frida-server via su gagal (exit={:?}): {}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .lines()
+            .last()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .ok_or_else(|| VtiError::Io("Gagal membaca PID frida-server dari su".to_string()))?
     } else {
-        Command::new(&paths.binary_path)
+        fs::create_dir_all(&paths.install_dir)
+            .map_err(|e| VtiError::from_io(&paths.install_dir.display().to_string(), e))?;
+
+        let stdout_file = File::create(&paths.stdout_log)
+            .map_err(|e| VtiError::from_io(&paths.stdout_log.display().to_string(), e))?;
+        let stderr_file = File::create(&paths.stderr_log)
+            .map_err(|e| VtiError::from_io(&paths.stderr_log.display().to_string(), e))?;
+
+        let child = Command::new(&paths.binary_path)
             .args(["-l", FRIDA_DEFAULT_LISTEN_ADDR])
             .stdout(Stdio::from(stdout_file))
             .stderr(Stdio::from(stderr_file))
             .spawn()
-            .map_err(|e| VtiError::Io(format!("Gagal menjalankan frida-server: {}", e)))?
+            .map_err(|e| VtiError::Io(format!("Gagal menjalankan frida-server: {}", e)))?;
+        child.id()
     };
 
-    let pid = child.id();
     let start_time_ticks = fs::read_to_string(format!("/proc/{}/stat", pid))
         .ok()
         .and_then(|s| parse_proc_stat_start_time(&s));
@@ -248,12 +298,38 @@ pub fn start_frida_server(
         listen_address: FRIDA_DEFAULT_LISTEN_ADDR.to_string(),
     };
 
-    fs::write(&paths.pid_file, pid.to_string())
-        .map_err(|e| VtiError::from_io(&paths.pid_file.display().to_string(), e))?;
     let id_json = serde_json::to_string_pretty(&identity)
         .map_err(|e| VtiError::Parse(format!("Gagal serialisasi identitas proses: {}", e)))?;
-    fs::write(&paths.identity_file, id_json)
-        .map_err(|e| VtiError::from_io(&paths.identity_file.display().to_string(), e))?;
+
+    if use_root {
+        if fs::write(&paths.pid_file, pid.to_string()).is_err()
+            || fs::write(&paths.identity_file, &id_json).is_err()
+        {
+            let write_cmd = format!(
+                "printf '%s' '{}' > '{}' && cat <<'VTI_ID_EOF' > '{}'\n{}\nVTI_ID_EOF\nchmod 644 '{}' '{}' '{}' '{}' 2>/dev/null || true",
+                pid,
+                paths.pid_file.display(),
+                paths.identity_file.display(),
+                id_json,
+                paths.pid_file.display(),
+                paths.identity_file.display(),
+                paths.stdout_log.display(),
+                paths.stderr_log.display()
+            );
+            let status = Command::new("su")
+                .args(["-c", &write_cmd])
+                .status()
+                .map_err(|e| VtiError::Io(format!("Gagal menulis metadata PID via su: {}", e)))?;
+            if !status.success() {
+                return Err(VtiError::Io("Gagal menulis file PID/identity via su".to_string()));
+            }
+        }
+    } else {
+        fs::write(&paths.pid_file, pid.to_string())
+            .map_err(|e| VtiError::from_io(&paths.pid_file.display().to_string(), e))?;
+        fs::write(&paths.identity_file, &id_json)
+            .map_err(|e| VtiError::from_io(&paths.identity_file.display().to_string(), e))?;
+    }
 
     Ok(get_frida_status(paths))
 }
@@ -301,8 +377,16 @@ pub fn stop_frida_server(
         }
     }
 
-    let _ = fs::remove_file(&paths.pid_file);
-    let _ = fs::remove_file(&paths.identity_file);
+    if fs::remove_file(&paths.pid_file).is_err() && use_root {
+        let _ = Command::new("su")
+            .args(["-c", &format!("rm -f '{}'", paths.pid_file.display())])
+            .status();
+    }
+    if fs::remove_file(&paths.identity_file).is_err() && use_root {
+        let _ = Command::new("su")
+            .args(["-c", &format!("rm -f '{}'", paths.identity_file.display())])
+            .status();
+    }
 
     let (stdout_log, stderr_log) = read_frida_logs(paths, 50);
     Ok(FridaLifecycleState {
