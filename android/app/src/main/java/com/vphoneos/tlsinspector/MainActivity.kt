@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -227,61 +226,59 @@ fun InspectorApp(vm: InspectorViewModel) {
                 )
             }
         ) { innerPadding ->
-            SelectionContainer {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .padding(16.dp)
-                ) {
-                    val availUpd = vm.availableUpdate
-                    if (availUpd != null && !vm.updateBannerDismissed) {
-                        UpdateNotificationBanner(vm = vm, update = availUpd)
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when (currentTab) {
-                            ScreenTab.Dashboard -> DashboardScreen(vm)
-                            ScreenTab.Environment -> EnvironmentScreen(vm)
-                            ScreenTab.Scan -> ScanScreen(vm)
-                            ScreenTab.Processes -> ProcessesScreen(vm)
-                            ScreenTab.Libraries -> LibrariesScreen(vm)
-                            ScreenTab.TlsStack -> TlsStackScreen(vm)
-                            ScreenTab.Reports -> ReportsScreen(
-                                vm = vm,
-                                onExportJson = {
-                                    pendingExportContent = vm.reportJson
-                                    exportLauncher.launch("vti_report.json")
-                                },
-                                onExportMarkdown = {
-                                    pendingExportContent = vm.reportMarkdown
-                                    exportLauncher.launch("vti_report.md")
-                                },
-                                onCopyJson = {
-                                    vm.reportJson?.let { copyToClipboard(context, "Laporan JSON", it) }
-                                },
-                                onCopyMarkdown = {
-                                    vm.reportMarkdown?.let { copyToClipboard(context, "Laporan Markdown", it) }
-                                },
-                                onShareMarkdown = {
-                                    vm.reportMarkdown?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (Markdown)", it) }
-                                },
-                                onShareJson = {
-                                    vm.reportJson?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (JSON)", it) }
-                                }
-                            )
-                            ScreenTab.Settings -> SettingsScreen(vm)
-                            ScreenTab.About -> AboutScreen(vm)
-                            ScreenTab.OperationMode -> OperationModeScreen(vm)
-                            ScreenTab.PatchAuth -> PatchAuthorizationScreen(vm)
-                            ScreenTab.PatchPlan -> PatchPlanPreviewScreen(vm)
-                            ScreenTab.BackupMgr -> BackupManagerScreen(vm)
-                            ScreenTab.PatchExec -> PatchExecutionScreen(vm)
-                            ScreenTab.RollbackHist -> RollbackHistoryScreen(vm)
-                            ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
-                            ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
-                            ScreenTab.FridaMgr -> FridaManagerScreen()
-                        }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(16.dp)
+            ) {
+                val availUpd = vm.availableUpdate
+                if (availUpd != null && !vm.updateBannerDismissed) {
+                    UpdateNotificationBanner(vm = vm, update = availUpd)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (currentTab) {
+                        ScreenTab.Dashboard -> DashboardScreen(vm)
+                        ScreenTab.Environment -> EnvironmentScreen(vm)
+                        ScreenTab.Scan -> ScanScreen(vm)
+                        ScreenTab.Processes -> ProcessesScreen(vm)
+                        ScreenTab.Libraries -> LibrariesScreen(vm)
+                        ScreenTab.TlsStack -> TlsStackScreen(vm)
+                        ScreenTab.Reports -> ReportsScreen(
+                            vm = vm,
+                            onExportJson = {
+                                pendingExportContent = vm.reportJson
+                                exportLauncher.launch("vti_report.json")
+                            },
+                            onExportMarkdown = {
+                                pendingExportContent = vm.reportMarkdown
+                                exportLauncher.launch("vti_report.md")
+                            },
+                            onCopyJson = {
+                                vm.reportJson?.let { copyToClipboard(context, "Laporan JSON", it) }
+                            },
+                            onCopyMarkdown = {
+                                vm.reportMarkdown?.let { copyToClipboard(context, "Laporan Markdown", it) }
+                            },
+                            onShareMarkdown = {
+                                vm.reportMarkdown?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (Markdown)", it) }
+                            },
+                            onShareJson = {
+                                vm.reportJson?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (JSON)", it) }
+                            }
+                        )
+                        ScreenTab.Settings -> SettingsScreen(vm)
+                        ScreenTab.About -> AboutScreen(vm)
+                        ScreenTab.OperationMode -> OperationModeScreen(vm)
+                        ScreenTab.PatchAuth -> PatchAuthorizationScreen(vm)
+                        ScreenTab.PatchPlan -> PatchPlanPreviewScreen(vm)
+                        ScreenTab.BackupMgr -> BackupManagerScreen(vm)
+                        ScreenTab.PatchExec -> PatchExecutionScreen(vm)
+                        ScreenTab.RollbackHist -> RollbackHistoryScreen(vm)
+                        ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
+                        ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
+                        ScreenTab.FridaMgr -> FridaManagerScreen()
                     }
                 }
             }
