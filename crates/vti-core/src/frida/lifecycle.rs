@@ -12,6 +12,7 @@ use crate::frida::models::{
     FridaLifecycleState, FridaProcessIdentity, FridaServerStatus, FRIDA_BINARY_NAME,
     FRIDA_DEFAULT_LISTEN_ADDR, FRIDA_INSTALL_DIR,
 };
+use crate::probes::frida::parse_proc_net_tcp_for_frida_ports;
 use crate::probes::processes::parse_proc_stat_start_time;
 
 /// Jalur berkas runtime Frida Server di VPhoneOS.
@@ -77,6 +78,23 @@ pub fn verify_process_identity_matches(
     }
 
     Ok(true)
+}
+
+/// Memeriksa apakah port default Frida (27042/27043) sudah LISTEN pada salah satu jalur
+/// `/proc/net/tcp*` yang diberikan, terlepas dari identity file aplikasi ini sendiri.
+/// Dipisah menerima daftar jalur (bukan hardcode) supaya dapat diuji dengan jalur palsu.
+pub(crate) fn ports_already_listening(tcp_paths: &[PathBuf]) -> Vec<u16> {
+    let mut busy = Vec::new();
+    for tcp_path in tcp_paths {
+        if let Ok(content) = fs::read_to_string(tcp_path) {
+            for p in parse_proc_net_tcp_for_frida_ports(&content) {
+                if !busy.contains(&p) {
+                    busy.push(p);
+                }
+            }
+        }
+    }
+    busy
 }
 
 fn read_identity(paths: &FridaPaths) -> Option<FridaProcessIdentity> {
@@ -229,6 +247,24 @@ pub fn start_frida_server(
         )));
     }
 
+    // Guard tambahan di luar pelacakan identity file kita sendiri: kalau port default
+    // Frida (27042/27043) sudah LISTEN — misalnya ada frida-server yang sebelumnya
+    // di-start manual di luar aplikasi ini dan tidak tercatat di identity file — JANGAN
+    // start instance kedua. Ini mencegah duplikasi proses di /proc walau identity file
+    // kosong/hilang (mis. setelah reinstall app atau start manual via shell).
+    let busy_ports = ports_already_listening(&[
+        PathBuf::from("/proc/net/tcp"),
+        PathBuf::from("/proc/net/tcp6"),
+    ]);
+    if !busy_ports.is_empty() {
+        return Err(VtiError::InvalidInput(format!(
+            "Port {:?} sudah LISTEN oleh proses lain yang tidak tercatat di identity file \
+             (kemungkinan frida-server sudah berjalan di luar pelacakan aplikasi ini) — \
+             hentikan proses tersebut secara manual dahulu sebelum start ulang",
+            busy_ports
+        )));
+    }
+
     // Bind HANYA pada loopback 127.0.0.1:27042 — jangan ekspos ke jaringan publik.
     let pid: u32 = if use_root {
         let (root_ok, note) = check_vphoneos_root_available(true);
@@ -238,8 +274,16 @@ pub fn start_frida_server(
                 note
             )));
         }
+        // CATATAN: command ini TIDAK bisa pakai `exec` untuk menggantikan image shell,
+        // karena dipanggil lewat `.output()` yang menunggu seluruh command `-c` selesai —
+        // kalau frida-server (daemon jangka panjang) di-exec langsung tanpa di-background,
+        // `.output()` akan hang selamanya menunggu frida-server keluar. Makanya dipakai
+        // `nohup ... & echo $!` supaya shell `-c` membackground frida-server (nohup meng-exec
+        // ke biner target tanpa fork tambahan) lalu segera keluar sendiri setelah mencetak
+        // PID — plus `; exit 0` eksplisit di akhir supaya shell `-c` tidak pernah menggantung
+        // menunggu apa pun lagi setelah mem-background job-nya.
         let cmd = format!(
-            "mkdir -p '{}' && chmod 755 '{}' && nohup '{}' -l {} > '{}' 2> '{}' </dev/null & echo $!",
+            "mkdir -p '{}' && chmod 755 '{}' && nohup '{}' -l {} > '{}' 2> '{}' </dev/null & echo $!; exit 0",
             paths.install_dir.display(),
             paths.install_dir.display(),
             paths.binary_path.display(),

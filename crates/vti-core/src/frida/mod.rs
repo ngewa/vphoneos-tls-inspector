@@ -30,7 +30,7 @@ pub use release::{discover_latest_frida_release, parse_github_release_json};
 mod tests {
     use super::*;
     use crate::error::VtiError;
-    use crate::frida::lifecycle::verify_process_identity_matches;
+    use crate::frida::lifecycle::{ports_already_listening, verify_process_identity_matches};
     use sha2::{Digest, Sha256};
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -226,6 +226,31 @@ mod tests {
         assert_eq!(stopped.status, FridaServerStatus::Stopped);
         assert!(!paths.pid_file.exists());
         assert!(!paths.identity_file.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_ports_already_listening_detects_27042_and_ignores_other_ports() {
+        let dir = temp_frida_dir("portcheck");
+        let fake_tcp = dir.join("fake_proc_net_tcp");
+        // 27042 = 0x69A2 dalam status LISTEN ("0A"); port 8080 (0x1F90) LISTEN juga ada
+        // tapi bukan port Frida sehingga tidak boleh ikut terdeteksi.
+        let sample = "\
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:69A2 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1 00000000 100 0 0 10 0
+   1: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 2 1 00000000 100 0 0 10 0
+";
+        fs::write(&fake_tcp, sample).unwrap();
+
+        let busy = ports_already_listening(&[fake_tcp.clone()]);
+        assert_eq!(busy, vec![27042]);
+
+        // Jalur yang tidak ada (mis. /proc/net/tcp6 tanpa IPv6) tidak boleh menyebabkan panik
+        // ataupun false positive — cukup diabaikan secara diam-diam seperti probe read-only lain.
+        let missing = dir.join("does_not_exist");
+        let busy_with_missing = ports_already_listening(&[fake_tcp, missing]);
+        assert_eq!(busy_with_missing, vec![27042]);
 
         let _ = fs::remove_dir_all(&dir);
     }
