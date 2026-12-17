@@ -622,7 +622,12 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativePrep
     let dl_path = jstr_to_string(&mut env, &downloaded_path);
     let dest = jstr_to_string(&mut env, &dest_bin_path);
     let sha = jstr_to_string(&mut env, &expected_sha256);
-    let sha_opt = if sha.is_empty() { None } else { Some(sha.as_str()) };
+    let sha_trimmed = sha.trim();
+    let sha_opt = if sha_trimmed.is_empty() || sha_trimmed.eq_ignore_ascii_case("null") {
+        None
+    } else {
+        Some(sha_trimmed)
+    };
     let out = match prepare_downloaded_frida_artifact(Path::new(&dl_path), Path::new(&dest), sha_opt)
     {
         Ok(res) => serde_json::to_string_pretty(&res)
