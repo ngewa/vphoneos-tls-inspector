@@ -90,16 +90,83 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun downloadLatestOfficial() = runIo("Mengunduh & memverifikasi rilis resmi Frida ARM64...") {
-        val res = FridaBridge.nativeDownloadLatestOfficial(localDownloadPath.trim())
-        if (!handleErrorIfAny(res)) {
-            releaseMetadataJson = res
-            runCatching {
-                val obj = JSONObject(res)
-                detectedVersionTag = obj.optString("tag_name", "")
-                val sha = obj.optString("sha256_actual", "")
-                if (sha.length == 64) verifiedSha256 = sha
+        val apiUrl = java.net.URL("https://api.github.com/repos/frida/frida/releases/latest")
+        val conn = (apiUrl.openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "vphoneos-tls-inspector")
+            connectTimeout = 15000
+            readTimeout = 30000
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            lastError = "HTTP_ERROR: GitHub API mengembalikan status $code"
+            statusBanner = "Gagal mengambil rilis resmi"
+            return@runIo
+        }
+        val releaseJson = conn.inputStream.bufferedReader().use { it.readText() }
+        val parsedMeta = FridaBridge.nativeParseReleaseJson(releaseJson)
+        if (handleErrorIfAny(parsedMeta)) return@runIo
+
+        val metaObj = JSONObject(parsedMeta)
+        val tagName = metaObj.optString("tag_name", "")
+        val assetObj = metaObj.optJSONObject("asset")
+        val dlUrl = assetObj?.optString("download_url", "") ?: ""
+        val expectedSha = assetObj?.optString("sha256_expected", "") ?: ""
+
+        if (!dlUrl.startsWith("https://github.com/frida/frida/releases/download/")) {
+            lastError = "POLICY_VIOLATION: URL aset bukan rilis resmi GitHub frida/frida"
+            statusBanner = "URL ditolak"
+            return@runIo
+        }
+
+        val destBin = java.io.File(localDownloadPath.trim())
+        destBin.parentFile?.mkdirs()
+        val dlTemp = if (dlUrl.endsWith(".xz")) {
+            java.io.File("${destBin.absolutePath}.xz")
+        } else {
+            destBin
+        }
+
+        statusBanner = "Mengunduh Frida $tagName..."
+        val dlConn = (java.net.URL(dlUrl).openConnection() as java.net.HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "vphoneos-tls-inspector")
+            connectTimeout = 15000
+            readTimeout = 120000
+        }
+        val dlCode = dlConn.responseCode
+        if (dlCode !in 200..299) {
+            lastError = "HTTP_ERROR: Unduhan aset gagal (HTTP $dlCode)"
+            statusBanner = "Unduhan gagal"
+            return@runIo
+        }
+        dlConn.inputStream.use { input ->
+            dlTemp.outputStream().use { output ->
+                input.copyTo(output)
             }
-            statusBanner = "Rilis resmi ${detectedVersionTag ?: ""} terunduh & terverifikasi ELF64"
+        }
+
+        statusBanner = "Mengekstrak XZ & memvalidasi ELF64 ARM64..."
+        val prepRes = FridaBridge.nativePrepareDownloadedArtifact(
+            dlTemp.absolutePath,
+            destBin.absolutePath,
+            expectedSha
+        )
+        if (!handleErrorIfAny(prepRes)) {
+            val prepObj = JSONObject(prepRes)
+            detectedVersionTag = tagName
+            val sha = prepObj.optString("sha256_actual", "")
+            if (sha.length == 64) verifiedSha256 = sha
+            releaseMetadataJson = JSONObject().apply {
+                put("tag_name", tagName)
+                put("asset_name", assetObj?.optString("name", ""))
+                put("downloaded_path", prepObj.optString("downloaded_path"))
+                put("sha256_actual", sha)
+                put("size_bytes", prepObj.optLong("size_bytes"))
+                put("verified", prepObj.optBoolean("verified"))
+            }.toString(2)
+            statusBanner = "Rilis resmi $tagName terunduh & terverifikasi ELF64"
         }
     }
 

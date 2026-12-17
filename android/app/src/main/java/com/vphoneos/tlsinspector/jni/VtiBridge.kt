@@ -51,4 +51,13 @@ object VtiBridge {
     external fun nativeListBackups(backupDir: String): String
     external fun nativeReadAuditHistory(auditLogPath: String): String
     external fun nativeObserveRuntimeTls(targetPkg: String): String
+    external fun nativeAppendAuditEntry(
+        auditLogPath: String,
+        action: String,
+        mode: String,
+        targetPath: String,
+        planId: String,
+        status: String,
+        details: String
+    ): String
 }

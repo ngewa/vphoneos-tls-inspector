@@ -95,7 +95,14 @@ pub fn append_audit_entry(
 }
 
 /// Membaca seluruh entri audit trail dari file JSON Lines.
+/// Otomatis membuat folder induk jika belum ada.
 pub fn read_audit_history(audit_log_path: &Path) -> Result<Vec<AuditTrailEntry>, VtiError> {
+    if let Some(parent) = audit_log_path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            fs::create_dir_all(parent)
+                .map_err(|e| VtiError::from_io(&parent.display().to_string(), e))?;
+        }
+    }
     if !audit_log_path.exists() {
         return Ok(Vec::new());
     }

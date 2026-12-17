@@ -9,16 +9,17 @@ use jni::JNIEnv;
 use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME, TOOL_VERSION};
 use vti_core::frida::{
     collect_frida_diagnostics, discover_latest_frida_release, download_and_prepare_official_frida,
-    download_frida_artifact, get_frida_status, install_frida_binary, read_frida_logs,
-    restart_frida_server, start_frida_server, stop_frida_server, FridaPaths, FRIDA_INSTALL_DIR,
+    download_frida_artifact, get_frida_status, install_frida_binary, parse_github_release_json,
+    prepare_downloaded_frida_artifact, read_frida_logs, restart_frida_server, start_frida_server,
+    stop_frida_server, FridaPaths, FRIDA_INSTALL_DIR,
 };
 use vti_core::models::{
     OperationMode, PatchAuthorization, PatchOperation, PatchOperationKind, PatchPlan,
     PatchTargetOwnership, PermissionMode, ScanConfig,
 };
 use vti_core::patch::{
-    apply_patch_plan, create_patch_plan, list_backups, read_audit_history, rollback_from_backup,
-    validate_patch_plan,
+    append_audit_entry, apply_patch_plan, create_patch_plan, list_backups, read_audit_history,
+    rollback_from_backup, validate_patch_plan,
 };
 use vti_core::probes::{environment, runtime_tls};
 use vti_core::sys::{now_epoch_secs, CancelToken};
@@ -590,6 +591,81 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeDown
             .to_string(),
             Err(e) => error_json(e.code(), &e.to_string()),
         },
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeParseReleaseJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    json_str: JString,
+) -> jstring {
+    let raw = jstr_to_string(&mut env, &json_str);
+    let out = match parse_github_release_json(&raw, "arm64") {
+        Ok(meta) => serde_json::to_string_pretty(&meta)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativePrepareDownloadedArtifact(
+    mut env: JNIEnv,
+    _class: JClass,
+    downloaded_path: JString,
+    dest_bin_path: JString,
+    expected_sha256: JString,
+) -> jstring {
+    let dl_path = jstr_to_string(&mut env, &downloaded_path);
+    let dest = jstr_to_string(&mut env, &dest_bin_path);
+    let sha = jstr_to_string(&mut env, &expected_sha256);
+    let sha_opt = if sha.is_empty() { None } else { Some(sha.as_str()) };
+    let out = match prepare_downloaded_frida_artifact(Path::new(&dl_path), Path::new(&dest), sha_opt)
+    {
+        Ok(res) => serde_json::to_string_pretty(&res)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeAppendAuditEntry(
+    mut env: JNIEnv,
+    _class: JClass,
+    audit_log_path: JString,
+    action: JString,
+    mode: JString,
+    target_path: JString,
+    plan_id: JString,
+    status: JString,
+    details: JString,
+) -> jstring {
+    let a_log = jstr_to_string(&mut env, &audit_log_path);
+    let act = jstr_to_string(&mut env, &action);
+    let m = parse_mode(&jstr_to_string(&mut env, &mode));
+    let tp = Some(jstr_to_string(&mut env, &target_path)).filter(|s| !s.is_empty());
+    let pid = Some(jstr_to_string(&mut env, &plan_id)).filter(|s| !s.is_empty());
+    let st = jstr_to_string(&mut env, &status);
+    let det = jstr_to_string(&mut env, &details);
+
+    let out = match append_audit_entry(
+        Path::new(&a_log),
+        &act,
+        m,
+        tp.as_deref(),
+        pid.as_deref(),
+        None,
+        None,
+        None,
+        &st,
+        &det,
+    ) {
+        Ok(entry) => serde_json::to_string_pretty(&entry)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
         Err(e) => error_json(e.code(), &e.to_string()),
     };
     to_jstring(&mut env, &out)

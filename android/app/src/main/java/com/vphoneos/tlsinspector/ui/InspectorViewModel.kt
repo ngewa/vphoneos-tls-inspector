@@ -129,8 +129,10 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
     // PHASE 3: DUAL-MODE, CONTROLLED PATCH ENGINE & RUNTIME TLS OBSERVER
     // =========================================================================
 
-    private val backupDirPath: String = java.io.File(application.filesDir, "vti_backups").absolutePath
-    private val auditLogFilePath: String = java.io.File(application.filesDir, "vti_audit/audit_log.jsonl").absolutePath
+    private val backupDirFile: java.io.File = java.io.File(application.filesDir, "vti_backups").apply { mkdirs() }
+    private val auditDirFile: java.io.File = java.io.File(application.filesDir, "vti_audit").apply { mkdirs() }
+    private val backupDirPath: String = backupDirFile.absolutePath
+    private val auditLogFilePath: String = java.io.File(auditDirFile, "audit_log.jsonl").absolutePath
 
     // Mode default SELALU READ_ONLY dan tidak pernah mengaktifkan patch otomatis saat startup.
     var operationMode by mutableStateOf("READ_ONLY")
@@ -185,6 +187,19 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
             operationMode = "CONTROLLED_PATCH"
         }
         phase3Error = null
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                VtiBridge.nativeAppendAuditEntry(
+                    auditLogFilePath,
+                    "OPERATION_MODE_CHANGED",
+                    operationMode,
+                    "",
+                    "",
+                    "OK",
+                    "Mode operasi diubah ke $operationMode"
+                )
+            }
+        }
     }
 
     fun updatePatchAuthorization(
@@ -359,9 +374,21 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
     fun refreshAuditHistory() {
         viewModelScope.launch {
             try {
-                auditHistoryJson = withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
+                    auditDirFile.mkdirs()
+                }
+                val res = withContext(Dispatchers.IO) {
                     VtiBridge.nativeReadAuditHistory(auditLogFilePath)
                 }
+                val trimmed = res.trim()
+                if (trimmed.startsWith("{")) {
+                    val obj = JSONObject(trimmed)
+                    if (obj.optBoolean("error", false)) {
+                        phase3Error = "${obj.optString("code")}: ${obj.optString("message")}"
+                        return@launch
+                    }
+                }
+                auditHistoryJson = res
             } catch (t: Throwable) {
                 phase3Error = t.message
             }
