@@ -119,10 +119,26 @@ pub fn install_frida_binary(
             )));
         }
     } else {
-        fs::create_dir_all(install_dir)
-            .map_err(|e| VtiError::from_io(&install_dir.display().to_string(), e))?;
-        fs::copy(verified_src, &dest_bin)
-            .map_err(|e| VtiError::from_io(&dest_bin.display().to_string(), e))?;
+        fs::create_dir_all(install_dir).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                VtiError::PermissionDenied(format!(
+                    "{}: izin ditolak (gunakan direktori privat aplikasi atau aktifkan Root su)",
+                    install_dir.display()
+                ))
+            } else {
+                VtiError::from_io(&install_dir.display().to_string(), e)
+            }
+        })?;
+        fs::copy(verified_src, &dest_bin).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                VtiError::PermissionDenied(format!(
+                    "{}: izin ditolak (gunakan direktori privat aplikasi atau aktifkan Root su)",
+                    dest_bin.display()
+                ))
+            } else {
+                VtiError::from_io(&dest_bin.display().to_string(), e)
+            }
+        })?;
         let mut perms = fs::metadata(&dest_bin)
             .map_err(|e| VtiError::from_io(&dest_bin.display().to_string(), e))?
             .permissions();
@@ -131,10 +147,32 @@ pub fn install_frida_binary(
             .map_err(|e| VtiError::from_io(&dest_bin.display().to_string(), e))?;
     }
 
-    let dest_sha = sha256_file_bounded(
+    let dest_sha = match sha256_file_bounded(
         &dest_bin,
         crate::frida::integrity::MAX_FRIDA_BINARY_BYTES,
-    )?;
+    ) {
+        Ok(s) => s,
+        Err(VtiError::PermissionDenied(_)) if use_root => {
+            let out = Command::new("su")
+                .args(["-c", &format!("sha256sum '{}'", dest_bin.display())])
+                .output()
+                .map_err(|e| VtiError::Io(format!("Gagal verifikasi SHA-256 via su: {}", e)))?;
+            if !out.status.success() {
+                return Err(VtiError::Io(format!(
+                    "Verifikasi SHA-256 via su gagal (exit={:?})",
+                    out.status.code()
+                )));
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            stdout
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        }
+        Err(e) => return Err(e),
+    };
     if dest_sha != integrity.sha256_actual {
         return Err(VtiError::ValidationFailed(
             "Verifikasi pasca-instalasi gagal: SHA-256 di lokasi tujuan tidak cocok".to_string(),

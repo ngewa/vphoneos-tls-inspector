@@ -13,7 +13,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 class FridaManagerViewModel(application: Application) : AndroidViewModel(application) {
-    var installDir by mutableStateOf("/data/local/tmp/vti-frida")
+    private val appPrivateInstallDir =
+        java.io.File(application.filesDir, "vti-frida").absolutePath
+
+    var installDir by mutableStateOf(appPrivateInstallDir)
         private set
     var checkRootExplicitly by mutableStateOf(false)
         private set
@@ -44,7 +47,14 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
         private set
 
     fun updateInstallDir(v: String) { installDir = v }
-    fun updateCheckRootExplicitly(v: Boolean) { checkRootExplicitly = v }
+    fun updateCheckRootExplicitly(v: Boolean) {
+        checkRootExplicitly = v
+        if (v && installDir == appPrivateInstallDir) {
+            installDir = "/data/local/tmp/vti-frida"
+        } else if (!v && installDir == "/data/local/tmp/vti-frida") {
+            installDir = appPrivateInstallDir
+        }
+    }
     fun updateUserConfirmedAction(v: Boolean) { userConfirmedAction = v }
 
     private fun runIo(busyLabel: String, block: () -> Unit) {
