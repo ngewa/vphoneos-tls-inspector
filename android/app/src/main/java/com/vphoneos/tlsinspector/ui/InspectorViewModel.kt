@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vphoneos.tlsinspector.jni.VtiBridge
+import com.vphoneos.tlsinspector.update.AppUpdateInfo
+import com.vphoneos.tlsinspector.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -54,8 +56,26 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var activeJob: Job? = null
 
+    val appVersionName: String = AppUpdater.getCurrentVersionName(application)
+
+    var availableUpdate by mutableStateOf<AppUpdateInfo?>(null)
+        private set
+    var isCheckingUpdate by mutableStateOf(false)
+        private set
+    var isDownloadingUpdate by mutableStateOf(false)
+        private set
+    var updateProgress by mutableStateOf(0f)
+        private set
+    var downloadedApkFile by mutableStateOf<java.io.File?>(null)
+        private set
+    var updateStatusText by mutableStateOf<String?>(null)
+        private set
+    var updateBannerDismissed by mutableStateOf(false)
+        private set
+
     init {
         loadVersionAndEnvironment()
+        checkForAppUpdate(silent = true)
     }
 
     private fun loadVersionAndEnvironment() {
@@ -410,6 +430,89 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
             } finally {
                 isPhase3Busy = false
             }
+        }
+    }
+
+    // =========================================================================
+    // IN-APP APK UPDATE CHECKER & INSTALLER
+    // =========================================================================
+
+    fun dismissUpdateBanner() {
+        updateBannerDismissed = true
+    }
+
+    fun showUpdateBanner() {
+        updateBannerDismissed = false
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        if (isCheckingUpdate) return
+        isCheckingUpdate = true
+        if (!silent) {
+            updateStatusText = "Memeriksa rilis terbaru di GitHub..."
+        }
+        viewModelScope.launch {
+            try {
+                val info = withContext(Dispatchers.IO) {
+                    AppUpdater.checkForUpdate(appVersionName)
+                }
+                availableUpdate = info
+                if (info != null) {
+                    updateBannerDismissed = false
+                    updateStatusText = "Tersedia versi baru v${info.version}"
+                } else if (!silent) {
+                    updateStatusText = "Aplikasi sudah versi terbaru (v$appVersionName)"
+                }
+            } catch (t: Throwable) {
+                if (!silent) {
+                    updateStatusText = "Gagal memeriksa update: ${t.message ?: "kesalahan jaringan"}"
+                }
+            } finally {
+                isCheckingUpdate = false
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val update = availableUpdate ?: return
+        if (isDownloadingUpdate) return
+
+        val readyFile = downloadedApkFile
+        if (readyFile != null && readyFile.exists()) {
+            launchApkInstaller(readyFile)
+            return
+        }
+
+        isDownloadingUpdate = true
+        updateProgress = 0f
+        updateStatusText = "Mengunduh APK v${update.version}..."
+        viewModelScope.launch {
+            try {
+                val apkFile = withContext(Dispatchers.IO) {
+                    AppUpdater.downloadUpdateApk(getApplication(), update) { p ->
+                        updateProgress = p
+                    }
+                }
+                downloadedApkFile = apkFile
+                launchApkInstaller(apkFile)
+            } catch (t: Throwable) {
+                updateStatusText = "Gagal mengunduh update: ${t.message ?: "kesalahan tidak diketahui"}"
+            } finally {
+                isDownloadingUpdate = false
+            }
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: java.io.File) {
+        runCatching {
+            val launched = AppUpdater.installApk(getApplication(), apkFile)
+            updateStatusText = if (launched) {
+                "Installer APK dibuka — konfirmasi pemasangan di dialog sistem"
+            } else {
+                "Izinkan 'Pasang aplikasi tak dikenal' di Pengaturan, lalu ketuk Pasang lagi"
+            }
+        }.onFailure { err ->
+            updateStatusText = "Gagal membuka installer APK: ${err.message}"
         }
     }
 }
