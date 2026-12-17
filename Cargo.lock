@@ -483,7 +483,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vti-android"
-version = "0.5.2"
+version = "0.5.4"
 dependencies = [
  "jni",
  "serde_json",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "vti-cli"
-version = "0.5.2"
+version = "0.5.4"
 dependencies = [
  "clap",
  "serde_json",
@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "vti-core"
-version = "0.5.2"
+version = "0.5.4"
 dependencies = [
  "goblin",
  "lzma-rs",

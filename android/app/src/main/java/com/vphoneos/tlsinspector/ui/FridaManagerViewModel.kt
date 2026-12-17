@@ -1,6 +1,7 @@
 package com.vphoneos.tlsinspector.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,7 +14,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 class FridaManagerViewModel(application: Application) : AndroidViewModel(application) {
-    var installDir by mutableStateOf("/data/local/tmp/vti-frida")
+    private val prefs = application.getSharedPreferences("vti_frida_prefs", Context.MODE_PRIVATE)
+
+    private val appPrivateInstallDir =
+        java.io.File(application.filesDir, "vti-frida").absolutePath
+
+    var installDir by mutableStateOf(appPrivateInstallDir)
         private set
     var checkRootExplicitly by mutableStateOf(false)
         private set
@@ -21,7 +27,7 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
         private set
     var detectedVersionTag by mutableStateOf<String?>(null)
         private set
-    var verifiedSha256 by mutableStateOf("")
+    var verifiedSha256 by mutableStateOf(prefs.getString("verified_sha256", "") ?: "")
         private set
     var localDownloadPath by mutableStateOf(
         java.io.File(application.cacheDir, "frida-server-arm64").absolutePath
@@ -44,7 +50,14 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
         private set
 
     fun updateInstallDir(v: String) { installDir = v }
-    fun updateCheckRootExplicitly(v: Boolean) { checkRootExplicitly = v }
+    fun updateCheckRootExplicitly(v: Boolean) {
+        checkRootExplicitly = v
+        if (v && installDir == appPrivateInstallDir) {
+            installDir = "/data/local/tmp/vti-frida"
+        } else if (!v && installDir == "/data/local/tmp/vti-frida") {
+            installDir = appPrivateInstallDir
+        }
+    }
     fun updateUserConfirmedAction(v: Boolean) { userConfirmedAction = v }
 
     private fun runIo(busyLabel: String, block: () -> Unit) {
@@ -83,6 +96,7 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
                 val sha = obj.optString("installed_binary_sha256", "")
                 if (sha.length == 64 && verifiedSha256.isBlank()) {
                     verifiedSha256 = sha
+                    prefs.edit().putString("verified_sha256", sha).apply()
                 }
             }
             statusBanner = "Diagnostik lingkungan selesai"
@@ -161,7 +175,10 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
             val prepObj = JSONObject(prepRes)
             detectedVersionTag = tagName
             val sha = prepObj.optString("sha256_actual", "")
-            if (sha.length == 64) verifiedSha256 = sha
+            if (sha.length == 64) {
+                verifiedSha256 = sha
+                prefs.edit().putString("verified_sha256", sha).apply()
+            }
             releaseMetadataJson = JSONObject().apply {
                 put("tag_name", tagName)
                 put("asset_name", assetObj?.optString("name", ""))
@@ -175,6 +192,11 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun installBinary() = runIo("Menginstal Frida Server terverifikasi...") {
+        if (verifiedSha256.trim().length != 64) {
+            lastError = "SHA-256 biner belum terverifikasi. Ketuk 'Unduh Otomatis' terlebih dahulu."
+            statusBanner = "Menunggu unduhan terverifikasi"
+            return@runIo
+        }
         val res = FridaBridge.nativeInstallBinary(
             localDownloadPath.trim(),
             verifiedSha256.trim(),
@@ -189,6 +211,19 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun startServer() = runIo("Menjalankan Frida Server di 127.0.0.1:27042...") {
+        if (verifiedSha256.trim().length != 64) {
+            val envRes = FridaBridge.nativeCheckEnvironment(installDir.trim(), checkRootExplicitly)
+            val envSha = runCatching { JSONObject(envRes).optString("installed_binary_sha256", "") }.getOrDefault("")
+            if (envSha.length == 64) {
+                verifiedSha256 = envSha
+                prefs.edit().putString("verified_sha256", envSha).apply()
+            }
+        }
+        if (verifiedSha256.trim().length != 64) {
+            lastError = "SHA-256 biner belum tersedia. Ketuk 'Cek Env' atau 'Unduh Otomatis' terlebih dahulu."
+            statusBanner = "Menunggu verifikasi SHA-256"
+            return@runIo
+        }
         val res = FridaBridge.nativeStartServer(
             installDir.trim(),
             verifiedSha256.trim(),

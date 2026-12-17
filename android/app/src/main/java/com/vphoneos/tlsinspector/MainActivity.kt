@@ -95,6 +95,19 @@ fun InspectorApp(vm: InspectorViewModel) {
         topBar = {
             TopAppBar(
                 title = { Text("VPhoneOS TLS Inspector") },
+                actions = {
+                    val upd = vm.availableUpdate
+                    if (upd != null) {
+                        IconButton(onClick = { vm.showUpdateBanner() }) {
+                            BadgedBox(badge = { Badge() }) {
+                                Icon(
+                                    Icons.Default.SystemUpdate,
+                                    contentDescription = "Update tersedia v${upd.version}"
+                                )
+                            }
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -120,13 +133,19 @@ fun InspectorApp(vm: InspectorViewModel) {
         }
     ) { innerPadding ->
         SelectionContainer {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .padding(16.dp)
             ) {
-                when (currentTab) {
+                val availUpd = vm.availableUpdate
+                if (availUpd != null && !vm.updateBannerDismissed) {
+                    UpdateNotificationBanner(vm = vm, update = availUpd)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (currentTab) {
                 ScreenTab.Dashboard -> DashboardScreen(vm)
                 ScreenTab.Environment -> EnvironmentScreen(vm)
                 ScreenTab.Scan -> ScanScreen(vm)
@@ -168,6 +187,7 @@ fun InspectorApp(vm: InspectorViewModel) {
                 ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
                 ScreenTab.FridaMgr -> FridaManagerScreen()
             }
+                }
             }
         }
     }
@@ -734,14 +754,119 @@ fun SettingsScreen(vm: InspectorViewModel) {
 }
 
 @Composable
+fun UpdateNotificationBanner(
+    vm: InspectorViewModel,
+    update: com.vphoneos.tlsinspector.update.AppUpdateInfo
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Default.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "Update Tersedia: v${update.version} (terpasang v${vm.appVersionName})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            vm.updateStatusText?.let { status ->
+                Text(status, style = MaterialTheme.typography.bodySmall)
+            }
+            if (vm.isDownloadingUpdate) {
+                if (vm.updateProgress > 0f) {
+                    LinearProgressIndicator(
+                        progress = { vm.updateProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                val apkReady = vm.downloadedApkFile?.exists() == true
+                Button(
+                    onClick = { vm.downloadAndInstallUpdate() },
+                    enabled = !vm.isDownloadingUpdate
+                ) {
+                    Text(
+                        when {
+                            vm.isDownloadingUpdate -> "Mengunduh ${(vm.updateProgress * 100).toInt()}%..."
+                            apkReady -> "Pasang Sekarang"
+                            else -> "Unduh & Pasang"
+                        }
+                    )
+                }
+                OutlinedButton(
+                    onClick = { vm.dismissUpdateBanner() },
+                    enabled = !vm.isDownloadingUpdate
+                ) {
+                    Text("Nanti")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun AboutScreen(vm: InspectorViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Text("Tentang Aplikasi", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        StatusCard("VPhoneOS TLS Inspector", vm.coreVersion)
+        StatusCard("VPhoneOS TLS Inspector (v${vm.appVersionName})", vm.coreVersion)
         StatusCard(
             "Arsitektur & Kebijakan Phase 1",
             "100% Read-Only. Core diagnostik dijalankan di Rust (vti-core) melalui JNI (libvti_android.so). Tidak memodifikasi APK, library, maupun konfigurasi TLS."
         )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Pembaruan Aplikasi (GitHub Releases)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                vm.updateStatusText?.let { status ->
+                    Text(status, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { vm.checkForAppUpdate(silent = false) },
+                        enabled = !vm.isCheckingUpdate && !vm.isDownloadingUpdate
+                    ) {
+                        Text(if (vm.isCheckingUpdate) "Memeriksa..." else "Cek Update")
+                    }
+                    if (vm.availableUpdate != null) {
+                        Button(
+                            onClick = { vm.downloadAndInstallUpdate() },
+                            enabled = !vm.isDownloadingUpdate
+                        ) {
+                            Text(if (vm.downloadedApkFile?.exists() == true) "Pasang" else "Unduh & Pasang")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
