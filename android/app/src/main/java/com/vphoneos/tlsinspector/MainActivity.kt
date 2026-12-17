@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vphoneos.tlsinspector.crash.CrashLogger
 import com.vphoneos.tlsinspector.ui.*
 import com.vphoneos.tlsinspector.ui.theme.VtiTheme
 import kotlinx.coroutines.launch
@@ -96,6 +97,53 @@ fun InspectorApp(vm: InspectorViewModel) {
     val scope = rememberCoroutineScope()
     var pendingExportContent by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    var pendingCrash by remember { mutableStateOf(CrashLogger.getPendingCrashReport(context)) }
+
+    if (pendingCrash != null) {
+        val (crashText, crashPath) = pendingCrash!!
+        AlertDialog(
+            onDismissRequest = {
+                CrashLogger.clearPendingCrashReport(context)
+                pendingCrash = null
+            },
+            title = { Text("Crash Terakhir Terdeteksi") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Log tersimpan di: ${crashPath ?: "/sdcard/logs-vti.md"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.heightIn(max = 260.dp).fillMaxWidth()
+                    ) {
+                        Text(
+                            text = crashText.take(2500),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(8.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    copyToClipboard(context, "Crash Log", crashText)
+                }) { Text("Salin") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { shareText(context, "VTI Crash Log", crashText) }) { Text("Bagikan") }
+                    TextButton(onClick = {
+                        CrashLogger.clearPendingCrashReport(context)
+                        pendingCrash = null
+                    }) { Text("Tutup") }
+                }
+            }
+        )
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -126,6 +174,7 @@ fun InspectorApp(vm: InspectorViewModel) {
                     }
                 },
                 onSelectTab = { tab ->
+                    CrashLogger.breadcrumb("Tab -> ${tab.name}")
                     currentTabName = tab.name
                     scope.launch { drawerState.close() }
                 }
@@ -798,6 +847,38 @@ fun SettingsScreen(vm: InspectorViewModel) {
                 checked = vm.darkThemeOverride ?: false,
                 onCheckedChange = { vm.setDarkThemeEnabled(it) }
             )
+        }
+        HorizontalDivider()
+        val hasSdAccess = remember(context) { CrashLogger.hasExternalStorageWriteAccess(context) }
+        StatusCard(
+            title = "Auto Crash Logger (/sdcard/logs-vti.md)",
+            value = if (hasSdAccess) {
+                "Aktif — setiap crash otomatis menulis stacktrace, breadcrumbs, thread snapshot & logcat ke /sdcard/logs-vti.md."
+            } else {
+                "Izin 'Akses Semua File' belum aktif untuk menulis langsung ke /sdcard/logs-vti.md (fallback ke folder eksternal aplikasi)."
+            },
+            verdictBadge = if (hasSdAccess) "PASS" else "WARN"
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!hasSdAccess) {
+                Button(onClick = { CrashLogger.openAllFilesAccessSettings(context) }) {
+                    Text("Izinkan /sdcard")
+                }
+            }
+            OutlinedButton(onClick = {
+                val path = CrashLogger.recordHandledError(
+                    context,
+                    "MANUAL_TEST",
+                    IllegalStateException("Uji tulis log diagnostik ke logs-vti.md")
+                )
+                Toast.makeText(
+                    context,
+                    "Log uji disimpan ke: ${path ?: "gagal"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }) {
+                Text("Uji Simpan Log")
+            }
         }
     }
 }
