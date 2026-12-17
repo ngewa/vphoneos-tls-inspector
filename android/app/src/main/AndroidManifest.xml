@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Phase 1 bersifat read-only & offline; tidak memerlukan izin INTERNET atau modifikasi sistem -->
+    <!-- Izin INTERNET diperlukan untuk fitur Unduh Otomatis rilis resmi Frida Server dari GitHub -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

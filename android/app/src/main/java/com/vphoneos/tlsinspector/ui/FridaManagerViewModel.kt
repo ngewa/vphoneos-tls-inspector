@@ -112,7 +112,11 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
         val tagName = metaObj.optString("tag_name", "")
         val assetObj = metaObj.optJSONObject("asset")
         val dlUrl = assetObj?.optString("download_url", "") ?: ""
-        val expectedSha = assetObj?.optString("sha256_expected", "") ?: ""
+        val expectedSha = assetObj
+            ?.takeIf { !it.isNull("sha256_expected") }
+            ?.optString("sha256_expected", "")
+            ?.trim()
+            ?: ""
 
         if (!dlUrl.startsWith("https://github.com/frida/frida/releases/download/")) {
             lastError = "POLICY_VIOLATION: URL aset bukan rilis resmi GitHub frida/frida"

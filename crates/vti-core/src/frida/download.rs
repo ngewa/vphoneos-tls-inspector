@@ -107,6 +107,18 @@ pub fn prepare_downloaded_frida_artifact(
         }
     }
 
+    // Verifikasi SHA-256 terhadap berkas unduhan mentah (mis. .xz dari GitHub Releases digest)
+    // sebelum dekompresi agar cocok dengan digest aset asli.
+    if let Some(exp) = expected_sha256
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null"))
+    {
+        if let Err(e) = verify_sha256(downloaded_path, exp) {
+            let _ = fs::remove_file(downloaded_path);
+            return Err(e);
+        }
+    }
+
     let is_xz = downloaded_path
         .extension()
         .and_then(|e| e.to_str())
@@ -122,13 +134,6 @@ pub fn prepare_downloaded_frida_artifact(
     } else if downloaded_path != dest_bin_path {
         fs::copy(downloaded_path, dest_bin_path)
             .map_err(|e| VtiError::from_io(&dest_bin_path.display().to_string(), e))?;
-    }
-
-    if let Some(exp) = expected_sha256.filter(|s| !s.trim().is_empty()) {
-        if let Err(e) = verify_sha256(dest_bin_path, exp) {
-            let _ = fs::remove_file(dest_bin_path);
-            return Err(e);
-        }
     }
 
     if let Err(e) = crate::frida::integrity::validate_arm64_elf(dest_bin_path) {
@@ -191,6 +196,17 @@ pub fn download_and_prepare_official_frida(
         )));
     }
 
+    // Verifikasi SHA-256 terhadap artefak unduhan mentah (.xz atau biner langsung) sebelum dekompresi.
+    if let Some(exp) = expected_sha256
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null"))
+    {
+        if let Err(e) = verify_sha256(&download_target, exp) {
+            let _ = fs::remove_file(&download_target);
+            return Err(e);
+        }
+    }
+
     if is_xz {
         if let Err(e) = decompress_xz_artifact(&download_target, dest_bin_path) {
             let _ = fs::remove_file(&download_target);
@@ -198,13 +214,6 @@ pub fn download_and_prepare_official_frida(
             return Err(e);
         }
         let _ = fs::remove_file(&download_target);
-    }
-
-    if let Some(exp) = expected_sha256.filter(|s| !s.trim().is_empty()) {
-        if let Err(e) = verify_sha256(dest_bin_path, exp) {
-            let _ = fs::remove_file(dest_bin_path);
-            return Err(e);
-        }
     }
 
     if let Err(e) = crate::frida::integrity::validate_arm64_elf(dest_bin_path) {
