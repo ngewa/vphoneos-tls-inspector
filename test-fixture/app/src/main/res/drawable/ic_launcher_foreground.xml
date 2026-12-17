@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simbol gembok sederhana — menandakan fixture ini murni seputar uji TLS/HTTPS. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,30 C44.6,30 37,37.6 37,47 L37,53 L32,53 C29.2,53 27,55.2 27,58 L27,80 C27,82.8 29.2,85 32,85 L76,85 C78.8,85 81,82.8 81,80 L81,58 C81,55.2 78.8,53 76,53 L71,53 L71,47 C71,37.6 63.4,30 54,30 Z M54,38 C59,38 63,42 63,47 L63,53 L45,53 L45,47 C45,42 49,38 54,38 Z" />
+</vector>

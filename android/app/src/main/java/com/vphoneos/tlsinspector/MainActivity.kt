@@ -27,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -35,28 +36,37 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vphoneos.tlsinspector.ui.*
 import com.vphoneos.tlsinspector.ui.theme.VtiTheme
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class ScreenTab(val label: String) {
-    Dashboard("Dashboard"),
-    Environment("Lingkungan"),
-    Scan("Pemindaian"),
-    Processes("Proses"),
-    Libraries("Library"),
-    TlsStack("Cronet/SSL"),
-    Reports("Laporan"),
-    Settings("Pengaturan"),
-    About("Tentang"),
-    OperationMode("Mode"),
-    PatchAuth("Otorisasi"),
-    PatchPlan("Patch Plan"),
-    BackupMgr("Backup"),
-    PatchExec("Eksekusi"),
-    RollbackHist("Rollback"),
-    RuntimeObs("Runtime TLS"),
-    AuditLog("Audit Log"),
-    FridaMgr("Frida")
+/** Kelompok navigasi murni untuk tata letak drawer — tidak memengaruhi logika apa pun. */
+enum class TabGroup(val label: String) {
+    Overview("Ringkasan"),
+    Diagnostics("Diagnostik (Phase 1-2)"),
+    FridaPatch("Frida & Patch (Phase 3)"),
+    Other("Lainnya")
+}
+
+enum class ScreenTab(val label: String, val group: TabGroup, val icon: ImageVector) {
+    Dashboard("Dashboard", TabGroup.Overview, Icons.Filled.Dashboard),
+    Environment("Lingkungan", TabGroup.Diagnostics, Icons.Filled.PhoneAndroid),
+    Scan("Pemindaian", TabGroup.Diagnostics, Icons.Filled.FactCheck),
+    Processes("Proses", TabGroup.Diagnostics, Icons.Filled.Memory),
+    Libraries("Library", TabGroup.Diagnostics, Icons.Filled.LibraryBooks),
+    TlsStack("Cronet/SSL", TabGroup.Diagnostics, Icons.Filled.Lock),
+    Reports("Laporan", TabGroup.Diagnostics, Icons.Filled.Description),
+    OperationMode("Mode", TabGroup.FridaPatch, Icons.Filled.Tune),
+    PatchAuth("Otorisasi", TabGroup.FridaPatch, Icons.Filled.VerifiedUser),
+    PatchPlan("Patch Plan", TabGroup.FridaPatch, Icons.Filled.Checklist),
+    BackupMgr("Backup", TabGroup.FridaPatch, Icons.Filled.Backup),
+    PatchExec("Eksekusi", TabGroup.FridaPatch, Icons.Filled.PlayCircle),
+    RollbackHist("Rollback", TabGroup.FridaPatch, Icons.Filled.History),
+    RuntimeObs("Runtime TLS", TabGroup.FridaPatch, Icons.Filled.MonitorHeart),
+    AuditLog("Audit Log", TabGroup.FridaPatch, Icons.Filled.Receipt),
+    FridaMgr("Frida", TabGroup.FridaPatch, Icons.Filled.BugReport),
+    Settings("Pengaturan", TabGroup.Other, Icons.Filled.Settings),
+    About("Tentang", TabGroup.Other, Icons.Filled.Info)
 }
 
 class MainActivity : ComponentActivity() {
@@ -78,6 +88,8 @@ fun InspectorApp(vm: InspectorViewModel) {
     var currentTab by remember { mutableStateOf(ScreenTab.Dashboard) }
     var pendingExportContent by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -91,60 +103,85 @@ fun InspectorApp(vm: InspectorViewModel) {
         pendingExportContent = null
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("VPhoneOS TLS Inspector") },
-                actions = {
-                    val upd = vm.availableUpdate
-                    if (upd != null) {
-                        IconButton(onClick = { vm.showUpdateBanner() }) {
-                            BadgedBox(badge = { Badge() }) {
-                                Icon(
-                                    Icons.Default.SystemUpdate,
-                                    contentDescription = "Update tersedia v${upd.version}"
-                                )
-                            }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text(
+                    "VPhoneOS TLS Inspector",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(16.dp)
+                )
+                HorizontalDivider()
+                TabGroup.entries.forEach { group ->
+                    val tabsInGroup = ScreenTab.entries.filter { it.group == group }
+                    if (tabsInGroup.isNotEmpty()) {
+                        Text(
+                            group.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                        )
+                        tabsInGroup.forEach { tab ->
+                            NavigationDrawerItem(
+                                icon = { Icon(tab.icon, contentDescription = null) },
+                                label = { Text(tab.label) },
+                                selected = currentTab == tab,
+                                onClick = {
+                                    currentTab = tab
+                                    scope.launch { drawerState.close() }
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            )
-        },
-        bottomBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ScreenTab.entries.forEach { tab ->
-                    FilterChip(
-                        selected = currentTab == tab,
-                        onClick = { currentTab = tab },
-                        label = { Text(tab.label) }
-                    )
                 }
+                Spacer(Modifier.height(12.dp))
             }
         }
-    ) { innerPadding ->
-        SelectionContainer {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(16.dp)
-            ) {
-                val availUpd = vm.availableUpdate
-                if (availUpd != null && !vm.updateBannerDismissed) {
-                    UpdateNotificationBanner(vm = vm, update = availUpd)
-                    Spacer(Modifier.height(10.dp))
-                }
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(currentTab.label) },
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(Icons.Filled.Menu, contentDescription = "Buka menu navigasi")
+                        }
+                    },
+                    actions = {
+                        val upd = vm.availableUpdate
+                        if (upd != null) {
+                            IconButton(onClick = { vm.showUpdateBanner() }) {
+                                BadgedBox(badge = { Badge() }) {
+                                    Icon(
+                                        Icons.Default.SystemUpdate,
+                                        contentDescription = "Update tersedia v${upd.version}"
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
+            }
+        ) { innerPadding ->
+            SelectionContainer {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(16.dp)
+                ) {
+                    val availUpd = vm.availableUpdate
+                    if (availUpd != null && !vm.updateBannerDismissed) {
+                        UpdateNotificationBanner(vm = vm, update = availUpd)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (currentTab) {
                 ScreenTab.Dashboard -> DashboardScreen(vm)
                 ScreenTab.Environment -> EnvironmentScreen(vm)
@@ -186,7 +223,8 @@ fun InspectorApp(vm: InspectorViewModel) {
                 ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
                 ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
                 ScreenTab.FridaMgr -> FridaManagerScreen()
-            }
+                    }
+                    }
                 }
             }
         }
