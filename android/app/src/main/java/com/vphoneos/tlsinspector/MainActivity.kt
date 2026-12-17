@@ -25,9 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,33 +40,25 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Kelompok navigasi murni untuk tata letak drawer — tidak memengaruhi logika apa pun. */
-enum class TabGroup(val label: String) {
-    Overview("Ringkasan"),
-    Diagnostics("Diagnostik (Phase 1-2)"),
-    FridaPatch("Frida & Patch (Phase 3)"),
-    Other("Lainnya")
-}
-
-enum class ScreenTab(val label: String, val group: TabGroup, val icon: ImageVector) {
-    Dashboard("Dashboard", TabGroup.Overview, Icons.Filled.Dashboard),
-    Environment("Lingkungan", TabGroup.Diagnostics, Icons.Filled.PhoneAndroid),
-    Scan("Pemindaian", TabGroup.Diagnostics, Icons.Filled.FactCheck),
-    Processes("Proses", TabGroup.Diagnostics, Icons.Filled.Memory),
-    Libraries("Library", TabGroup.Diagnostics, Icons.Filled.LibraryBooks),
-    TlsStack("Cronet/SSL", TabGroup.Diagnostics, Icons.Filled.Lock),
-    Reports("Laporan", TabGroup.Diagnostics, Icons.Filled.Description),
-    OperationMode("Mode", TabGroup.FridaPatch, Icons.Filled.Tune),
-    PatchAuth("Otorisasi", TabGroup.FridaPatch, Icons.Filled.VerifiedUser),
-    PatchPlan("Patch Plan", TabGroup.FridaPatch, Icons.Filled.Checklist),
-    BackupMgr("Backup", TabGroup.FridaPatch, Icons.Filled.Backup),
-    PatchExec("Eksekusi", TabGroup.FridaPatch, Icons.Filled.PlayCircle),
-    RollbackHist("Rollback", TabGroup.FridaPatch, Icons.Filled.History),
-    RuntimeObs("Runtime TLS", TabGroup.FridaPatch, Icons.Filled.MonitorHeart),
-    AuditLog("Audit Log", TabGroup.FridaPatch, Icons.Filled.Receipt),
-    FridaMgr("Frida", TabGroup.FridaPatch, Icons.Filled.BugReport),
-    Settings("Pengaturan", TabGroup.Other, Icons.Filled.Settings),
-    About("Tentang", TabGroup.Other, Icons.Filled.Info)
+enum class ScreenTab(val label: String) {
+    Dashboard("Dashboard"),
+    Environment("Lingkungan"),
+    Scan("Pemindaian"),
+    Processes("Proses"),
+    Libraries("Library"),
+    TlsStack("Cronet/SSL"),
+    Reports("Laporan"),
+    Settings("Pengaturan"),
+    About("Tentang"),
+    OperationMode("Mode"),
+    PatchAuth("Otorisasi"),
+    PatchPlan("Patch Plan"),
+    BackupMgr("Backup"),
+    PatchExec("Eksekusi"),
+    RollbackHist("Rollback"),
+    RuntimeObs("Runtime TLS"),
+    AuditLog("Audit Log"),
+    FridaMgr("Frida")
 }
 
 class MainActivity : ComponentActivity() {
@@ -85,11 +77,25 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InspectorApp(vm: InspectorViewModel) {
-    var currentTab by remember { mutableStateOf(ScreenTab.Dashboard) }
-    var pendingExportContent by remember { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
+    var currentTabName by rememberSaveable { mutableStateOf(ScreenTab.Dashboard.name) }
+    val currentTab = remember(currentTabName) {
+        runCatching { ScreenTab.valueOf(currentTabName) }.getOrDefault(ScreenTab.Dashboard)
+    }
+    var expRingkasan by rememberSaveable { mutableStateOf(true) }
+    var expDiagnostik by rememberSaveable { mutableStateOf(true) }
+    var expFridaPatch by rememberSaveable { mutableStateOf(true) }
+    var expSistem by rememberSaveable { mutableStateOf(true) }
+    val expandedGroups = mapOf(
+        "ringkasan" to expRingkasan,
+        "diagnostik" to expDiagnostik,
+        "frida_patch" to expFridaPatch,
+        "sistem" to expSistem
+    )
+
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    var pendingExportContent by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -105,48 +111,51 @@ fun InspectorApp(vm: InspectorViewModel) {
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = true,
         drawerContent = {
-            ModalDrawerSheet {
-                Text(
-                    "VPhoneOS TLS Inspector",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(16.dp)
-                )
-                HorizontalDivider()
-                TabGroup.entries.forEach { group ->
-                    val tabsInGroup = ScreenTab.entries.filter { it.group == group }
-                    if (tabsInGroup.isNotEmpty()) {
-                        Text(
-                            group.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
-                        )
-                        tabsInGroup.forEach { tab ->
-                            NavigationDrawerItem(
-                                icon = { Icon(tab.icon, contentDescription = null) },
-                                label = { Text(tab.label) },
-                                selected = currentTab == tab,
-                                onClick = {
-                                    currentTab = tab
-                                    scope.launch { drawerState.close() }
-                                },
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
-                        }
+            VtiNavigationDrawerContent(
+                currentTab = currentTab,
+                expandedGroups = expandedGroups,
+                appVersionName = vm.appVersionName,
+                onToggleGroup = { key ->
+                    when (key) {
+                        "ringkasan" -> expRingkasan = !expRingkasan
+                        "diagnostik" -> expDiagnostik = !expDiagnostik
+                        "frida_patch" -> expFridaPatch = !expFridaPatch
+                        "sistem" -> expSistem = !expSistem
                     }
+                },
+                onSelectTab = { tab ->
+                    currentTabName = tab.name
+                    scope.launch { drawerState.close() }
                 }
-                Spacer(Modifier.height(12.dp))
-            }
+            )
         }
     ) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(currentTab.label) },
                     navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Filled.Menu, contentDescription = "Buka menu navigasi")
+                        IconButton(onClick = {
+                            scope.launch {
+                                if (drawerState.isClosed) drawerState.open() else drawerState.close()
+                            }
+                        }) {
+                            Icon(Icons.Default.Menu, contentDescription = "Menu Navigasi")
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                "VPhoneOS TLS Inspector",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                currentTab.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
                         }
                     },
                     actions = {
@@ -182,48 +191,48 @@ fun InspectorApp(vm: InspectorViewModel) {
                         Spacer(Modifier.height(10.dp))
                     }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    when (currentTab) {
-                ScreenTab.Dashboard -> DashboardScreen(vm)
-                ScreenTab.Environment -> EnvironmentScreen(vm)
-                ScreenTab.Scan -> ScanScreen(vm)
-                ScreenTab.Processes -> ProcessesScreen(vm)
-                ScreenTab.Libraries -> LibrariesScreen(vm)
-                ScreenTab.TlsStack -> TlsStackScreen(vm)
-                ScreenTab.Reports -> ReportsScreen(
-                    vm = vm,
-                    onExportJson = {
-                        pendingExportContent = vm.reportJson
-                        exportLauncher.launch("vti_report.json")
-                    },
-                    onExportMarkdown = {
-                        pendingExportContent = vm.reportMarkdown
-                        exportLauncher.launch("vti_report.md")
-                    },
-                    onCopyJson = {
-                        vm.reportJson?.let { copyToClipboard(context, "Laporan JSON", it) }
-                    },
-                    onCopyMarkdown = {
-                        vm.reportMarkdown?.let { copyToClipboard(context, "Laporan Markdown", it) }
-                    },
-                    onShareMarkdown = {
-                        vm.reportMarkdown?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (Markdown)", it) }
-                    },
-                    onShareJson = {
-                        vm.reportJson?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (JSON)", it) }
-                    }
-                )
-                ScreenTab.Settings -> SettingsScreen(vm)
-                ScreenTab.About -> AboutScreen(vm)
-                ScreenTab.OperationMode -> OperationModeScreen(vm)
-                ScreenTab.PatchAuth -> PatchAuthorizationScreen(vm)
-                ScreenTab.PatchPlan -> PatchPlanPreviewScreen(vm)
-                ScreenTab.BackupMgr -> BackupManagerScreen(vm)
-                ScreenTab.PatchExec -> PatchExecutionScreen(vm)
-                ScreenTab.RollbackHist -> RollbackHistoryScreen(vm)
-                ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
-                ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
-                ScreenTab.FridaMgr -> FridaManagerScreen()
-                    }
+                        when (currentTab) {
+                            ScreenTab.Dashboard -> DashboardScreen(vm)
+                            ScreenTab.Environment -> EnvironmentScreen(vm)
+                            ScreenTab.Scan -> ScanScreen(vm)
+                            ScreenTab.Processes -> ProcessesScreen(vm)
+                            ScreenTab.Libraries -> LibrariesScreen(vm)
+                            ScreenTab.TlsStack -> TlsStackScreen(vm)
+                            ScreenTab.Reports -> ReportsScreen(
+                                vm = vm,
+                                onExportJson = {
+                                    pendingExportContent = vm.reportJson
+                                    exportLauncher.launch("vti_report.json")
+                                },
+                                onExportMarkdown = {
+                                    pendingExportContent = vm.reportMarkdown
+                                    exportLauncher.launch("vti_report.md")
+                                },
+                                onCopyJson = {
+                                    vm.reportJson?.let { copyToClipboard(context, "Laporan JSON", it) }
+                                },
+                                onCopyMarkdown = {
+                                    vm.reportMarkdown?.let { copyToClipboard(context, "Laporan Markdown", it) }
+                                },
+                                onShareMarkdown = {
+                                    vm.reportMarkdown?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (Markdown)", it) }
+                                },
+                                onShareJson = {
+                                    vm.reportJson?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (JSON)", it) }
+                                }
+                            )
+                            ScreenTab.Settings -> SettingsScreen(vm)
+                            ScreenTab.About -> AboutScreen(vm)
+                            ScreenTab.OperationMode -> OperationModeScreen(vm)
+                            ScreenTab.PatchAuth -> PatchAuthorizationScreen(vm)
+                            ScreenTab.PatchPlan -> PatchPlanPreviewScreen(vm)
+                            ScreenTab.BackupMgr -> BackupManagerScreen(vm)
+                            ScreenTab.PatchExec -> PatchExecutionScreen(vm)
+                            ScreenTab.RollbackHist -> RollbackHistoryScreen(vm)
+                            ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
+                            ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
+                            ScreenTab.FridaMgr -> FridaManagerScreen()
+                        }
                     }
                 }
             }
@@ -264,9 +273,11 @@ fun DashboardScreen(vm: InspectorViewModel) {
             }
         }
         item {
+            val verdict = summary?.optNonNullString("overall_verdict") ?: "Belum ada pemindaian"
             StatusCard(
-                "Overall Verdict",
-                summary?.optNonNullString("overall_verdict") ?: "Belum ada pemindaian"
+                title = "Overall Verdict",
+                value = verdict,
+                verdictBadge = if (summary != null) verdict else null
             )
         }
         item {
@@ -935,68 +946,4 @@ private fun JSONObject.optNonNullString(key: String): String? {
     return value.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
 }
 
-@Composable
-fun StatusCard(title: String, value: String) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                value,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 6,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
-@Composable
-fun MetricCard(title: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier = modifier) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@Composable
-fun ExpandableCheckCard(check: JSONObject) {
-    var expanded by remember { mutableStateOf(false) }
-    val checkName = check.optNonNullString("check_name") ?: "Pemeriksaan"
-    val status = check.optNonNullString("status") ?: "UNKNOWN"
-    val summary = check.optNonNullString("summary") ?: "—"
-    val checkId = check.optNonNullString("check_id") ?: "—"
-    val confidence = check.optNonNullString("confidence") ?: "—"
-    val errorDetails = check.optNonNullString("error_details")
-
-    Card(
-        onClick = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(checkName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text(status, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(summary, style = MaterialTheme.typography.bodySmall)
-            if (expanded) {
-                Spacer(Modifier.height(8.dp))
-                val detailText = buildString {
-                    append("ID: $checkId | Keyakinan: $confidence")
-                    if (errorDetails != null) {
-                        append("\nDetail Error: $errorDetails")
-                    }
-                    append("\nBukti: ${check.optJSONObject("evidence")?.toString(2) ?: "{}"}")
-                }
-                Text(
-                    detailText,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-        }
-    }
-}
