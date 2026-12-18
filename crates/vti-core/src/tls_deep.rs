@@ -27,6 +27,138 @@ pub const PHASE5_TARGET_LIBRARIES: &[&str] = &[
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ElfSymbolResolutionKind {
+    DefinedFunction,
+    DefinedObject,
+    ImportedFunction,
+    ImportedObject,
+    WeakSymbol,
+    Undefined,
+    NotFound,
+    InvalidOrUnresolved,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetailedSymbolResolution {
+    pub symbol_name: String,
+    pub resolution_kind: ElfSymbolResolutionKind,
+    pub st_shndx: usize,
+    pub st_value: u64,
+    pub st_size: u64,
+    pub st_info: u8,
+    pub st_other: u8,
+    pub symbol_table_section: String,
+    pub valid_local_address: bool,
+    pub relocation_evidence: Option<String>,
+    pub dependency_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfidenceDimensions {
+    pub stack_presence_confidence: f32,
+    pub stack_usage_confidence: f32,
+    pub pinning_evidence_confidence: f32,
+    pub proxy_bypass_evidence_confidence: f32,
+    pub quic_usage_confidence: f32,
+}
+
+/// Mengklasifikasikan simbol ELF secara akurat berdasarkan `st_shndx`, `st_value`, `st_info`,
+/// dan tabel relokasi (tidak pernah menganggap `st_value == 0` sebagai alamat fungsi valid).
+pub fn resolve_elf_symbol_detailed(elf: &Elf, target_name: &str) -> DetailedSymbolResolution {
+    use goblin::elf::sym::{STB_WEAK, STT_FUNC, STT_OBJECT};
+
+    let mut matched: Option<(usize, goblin::elf::Sym, &'static str)> = None;
+    for (idx, sym) in elf.dynsyms.iter().enumerate() {
+        if elf.dynstrtab.get_at(sym.st_name) == Some(target_name) {
+            matched = Some((idx, sym, ".dynsym"));
+            break;
+        }
+    }
+    if matched.is_none() {
+        for (idx, sym) in elf.syms.iter().enumerate() {
+            if elf.strtab.get_at(sym.st_name) == Some(target_name) {
+                matched = Some((idx, sym, ".symtab"));
+                break;
+            }
+        }
+    }
+
+    let Some((sym_idx, sym, table_sec)) = matched else {
+        return DetailedSymbolResolution {
+            symbol_name: target_name.to_string(),
+            resolution_kind: ElfSymbolResolutionKind::NotFound,
+            st_shndx: 0,
+            st_value: 0,
+            st_size: 0,
+            st_info: 0,
+            st_other: 0,
+            symbol_table_section: "NONE".to_string(),
+            valid_local_address: false,
+            relocation_evidence: None,
+            dependency_hint: None,
+        };
+    };
+
+    let sym_type = sym.st_type();
+    let sym_bind = sym.st_bind();
+    let has_reloc = table_sec == ".dynsym"
+        && elf
+            .pltrelocs
+            .iter()
+            .chain(elf.dynrelas.iter())
+            .any(|r| r.r_sym == sym_idx);
+    let reloc_note = if has_reloc {
+        Some(format!("Relocation entry ditemukan untuk sym_idx={}", sym_idx))
+    } else {
+        None
+    };
+
+    let (kind, valid_local) = if sym.st_shndx == 0 {
+        // SHN_UNDEF
+        if sym_bind == STB_WEAK && sym.st_value == 0 {
+            (ElfSymbolResolutionKind::WeakSymbol, false)
+        } else if sym_type == STT_FUNC {
+            (ElfSymbolResolutionKind::ImportedFunction, false)
+        } else if sym_type == STT_OBJECT {
+            (ElfSymbolResolutionKind::ImportedObject, false)
+        } else {
+            (ElfSymbolResolutionKind::Undefined, false)
+        }
+    } else if sym.st_value == 0 {
+        (ElfSymbolResolutionKind::InvalidOrUnresolved, false)
+    } else if sym_bind == STB_WEAK {
+        (ElfSymbolResolutionKind::WeakSymbol, true)
+    } else if sym_type == STT_FUNC {
+        (ElfSymbolResolutionKind::DefinedFunction, true)
+    } else if sym_type == STT_OBJECT {
+        (ElfSymbolResolutionKind::DefinedObject, true)
+    } else {
+        (ElfSymbolResolutionKind::InvalidOrUnresolved, false)
+    };
+
+    let dep_hint = if !valid_local && !elf.libraries.is_empty() {
+        Some(format!("DT_NEEDED: {}", elf.libraries.join(", ")))
+    } else {
+        None
+    };
+
+    DetailedSymbolResolution {
+        symbol_name: target_name.to_string(),
+        resolution_kind: kind,
+        st_shndx: sym.st_shndx,
+        st_value: sym.st_value,
+        st_size: sym.st_size,
+        st_info: sym.st_info,
+        st_other: sym.st_other,
+        symbol_table_section: table_sec.to_string(),
+        valid_local_address: valid_local,
+        relocation_evidence: reloc_note,
+        dependency_hint: dep_hint,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum TlsStackClass {
     Cronet,
     BoringSsl,

@@ -23,6 +23,11 @@ use vti_core::patch::{
     create_remediation_proposal, execute_remediation_proposal, list_backups, read_audit_history,
     rollback_from_backup, validate_patch_plan, RemediationTargetCategory,
 };
+use vti_core::phase10::{
+    build_diagnostic_report_v3, collect_sanitized_tls_logcat, observe_process_sockets,
+    render_diagnostic_report_v3_markdown, BaselineValidation, BrowserControlValidation,
+    ReqableActiveValidation, ReqableValidationMatrix, TargetAppValidation, TriStateEvidence,
+};
 use vti_core::probes::{environment, runtime_tls};
 use vti_core::report_v2::{
     build_diagnostic_report_v2, render_diagnostic_report_v2_markdown, RollbackSummaryInfo,
@@ -862,6 +867,112 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeDryRun
     ) {
         Ok(res) => serde_json::json!({ "proposal": proposal, "outcome": res }).to_string(),
         Err(e) => error_json(e.code(), &e.to_string()),
+    };
+    to_jstring(&mut env, &out)
+}
+
+fn tri_state_from_jint(v: jni::sys::jint) -> TriStateEvidence {
+    match v {
+        1 => TriStateEvidence::True,
+        0 => TriStateEvidence::False,
+        _ => TriStateEvidence::Unknown,
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeRunPhase10ReportV3(
+    mut env: JNIEnv,
+    _class: JClass,
+    target_pkg: JString,
+    browser_visible: jni::sys::jint,
+    target_visible: jni::sys::jint,
+    target_tls_ok: jni::sys::jint,
+    target_decrypted: jni::sys::jint,
+    as_markdown: jni::sys::jboolean,
+) -> jstring {
+    let pkg = jstr_to_string(&mut env, &target_pkg);
+    let pkg_label = if pkg.trim().is_empty() {
+        "all-accessible".to_string()
+    } else {
+        pkg.trim().to_string()
+    };
+
+    let (_, _, analyses) = collect_deep_elf_for_target(&pkg);
+    let token = CancelToken::new();
+    let rt = runtime_tls::observe_runtime_tls(
+        if pkg.trim().is_empty() { None } else { Some(pkg.trim()) },
+        &[],
+        &token,
+    )
+    .ok();
+    let net = collect_network_diagnostics_snapshot(None);
+
+    let pid = rt.as_ref().and_then(|r| r.target_pid).unwrap_or_else(std::process::id);
+    let mod_names: Vec<String> = analyses.iter().map(|a| a.library_name.clone()).collect();
+    let sockets = observe_process_sockets(Path::new("/proc"), pid, &pkg_label, &mod_names);
+    let logcat = collect_sanitized_tls_logcat(rt.as_ref().and_then(|r| r.target_pid));
+
+    let matrix = ReqableValidationMatrix {
+        baseline_without_reqable: BaselineValidation {
+            app_connectivity: TriStateEvidence::Unknown,
+            dns_resolution: if net.dns_servers.is_empty() {
+                TriStateEvidence::Unknown
+            } else {
+                TriStateEvidence::True
+            },
+            tcp_udp_connections_observed: sockets.len(),
+            tls_outcome: TriStateEvidence::Unknown,
+        },
+        reqable_active: ReqableActiveValidation {
+            vpn_state: if net.vpn_interfaces.is_empty() {
+                TriStateEvidence::False
+            } else {
+                TriStateEvidence::True
+            },
+            proxy_state: if net.http_proxy.is_some() {
+                TriStateEvidence::True
+            } else {
+                TriStateEvidence::False
+            },
+            proxy_reachability: match net.proxy_reachable {
+                Some(true) => TriStateEvidence::True,
+                Some(false) => TriStateEvidence::False,
+                None => TriStateEvidence::Unknown,
+            },
+            ca_trust_state: match net.user_ca_cert_count {
+                Some(n) if n > 0 => TriStateEvidence::True,
+                Some(_) => TriStateEvidence::False,
+                None => TriStateEvidence::Unknown,
+            },
+            dns_state: if net.dns_servers.is_empty() {
+                TriStateEvidence::Unknown
+            } else {
+                TriStateEvidence::True
+            },
+            request_capture_result: tri_state_from_jint(target_visible),
+        },
+        browser_control: BrowserControlValidation {
+            https_request_tested: browser_visible >= 0,
+            visible_in_reqable: tri_state_from_jint(browser_visible),
+            certificate_verified: TriStateEvidence::Unknown,
+        },
+        target_application: TargetAppValidation {
+            https_request_tested: target_visible >= 0 || target_tls_ok >= 0,
+            connection_visible_in_reqable: tri_state_from_jint(target_visible),
+            tls_succeeded: tri_state_from_jint(target_tls_ok),
+            request_decrypted: tri_state_from_jint(target_decrypted),
+        },
+        notes: vec![
+            "Kegagalan saat Reqable aktif tidak otomatis menyimpulkan certificate pinning.".to_string(),
+        ],
+    };
+
+    let report = build_diagnostic_report_v3(&pkg_label, &analyses, rt.as_ref(), &net, &sockets, matrix, logcat);
+    let out = if as_markdown != 0 {
+        render_diagnostic_report_v3_markdown(&report)
+    } else {
+        serde_json::to_string_pretty(&report)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()))
     };
     to_jstring(&mut env, &out)
 }

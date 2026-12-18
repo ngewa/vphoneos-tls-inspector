@@ -534,6 +534,10 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
         private set
     var reportV2Markdown by mutableStateOf<String?>(null)
         private set
+    var reportV3Json by mutableStateOf<String?>(null)
+        private set
+    var reportV3Markdown by mutableStateOf<String?>(null)
+        private set
 
     fun runDeepAnalysis() {
         if (isPhase5Busy) return
@@ -614,6 +618,34 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 reportV2Json = json
                 reportV2Markdown = md
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
+
+    fun runPhase10ReportV3(
+        browserVisible: Int = -1,
+        targetVisible: Int = -1,
+        targetTlsOk: Int = -1,
+        targetDecrypted: Int = -1
+    ) {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                val pkg = targetPackageFilter.trim()
+                val json = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRunPhase10ReportV3(pkg, browserVisible, targetVisible, targetTlsOk, targetDecrypted, false)
+                }
+                val md = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRunPhase10ReportV3(pkg, browserVisible, targetVisible, targetTlsOk, targetDecrypted, true)
+                }
+                reportV3Json = json
+                reportV3Markdown = md
             } catch (t: Throwable) {
                 phase5Error = t.message
             } finally {

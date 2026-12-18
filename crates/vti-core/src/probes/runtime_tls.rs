@@ -129,30 +129,38 @@ pub fn resolve_elf_symbols_with_arch(
 
     let mut out = Vec::with_capacity(target_symbols.len());
     for &sym_target in target_symbols {
-        let mut found_offset: Option<u64> = None;
+        let mut found_sym: Option<goblin::elf::Sym> = None;
         for sym in elf.dynsyms.iter() {
             if let Some(name) = elf.dynstrtab.get_at(sym.st_name) {
                 if name == sym_target {
-                    found_offset = Some(sym.st_value);
+                    found_sym = Some(sym);
                     break;
                 }
             }
         }
-        let static_discovered = found_offset.is_some();
-        let runtime_availability = if static_discovered && base_address.is_some() {
+        // Jangan pernah menganggap symbol_offset = 0x0 (SHN_UNDEF / import) sebagai simbol fungsi lokal yang valid.
+        let is_valid_defined = found_sym
+            .as_ref()
+            .map(|s| s.st_shndx != 0 && s.st_value > 0 && !s.is_import())
+            .unwrap_or(false);
+        let found_offset = found_sym.as_ref().map(|s| s.st_value);
+        let static_discovered = is_valid_defined;
+        let runtime_availability = if is_valid_defined && base_address.is_some() {
             RuntimeEvidenceStatus::Observed
         } else {
             RuntimeEvidenceStatus::Unknown
         };
         let runtime_address = match (base_address, found_offset) {
-            (Some(base), Some(off)) if off > 0 => Some(format!("0x{:x}", base.saturating_add(off))),
+            (Some(base), Some(off)) if is_valid_defined && off > 0 => {
+                Some(format!("0x{:x}", base.saturating_add(off)))
+            }
             _ => None,
         };
 
         out.push(ObservedTlsSymbol {
             symbol_name: sym_target.to_string(),
-            resolved_in_elf: static_discovered,
-            symbol_offset: found_offset.map(|v| format!("0x{:x}", v)),
+            resolved_in_elf: is_valid_defined,
+            symbol_offset: found_offset.filter(|&v| v > 0).map(|v| format!("0x{:x}", v)),
             static_discovered,
             runtime_availability,
             runtime_address,
@@ -160,14 +168,15 @@ pub fn resolve_elf_symbols_with_arch(
             runtime_invocation_status: RuntimeEvidenceStatus::Unknown,
             callback_observed: RuntimeEvidenceStatus::Unknown,
             quic_api_observed: RuntimeEvidenceStatus::Unknown,
-            note: Some(
-                if static_discovered {
-                    "Simbol ditemukan di ELF .dynsym; pemanggilan runtime belum terobservasi (UNKNOWN)"
-                } else {
-                    "Simbol tidak ditemukan di ELF .dynsym; status runtime UNKNOWN"
+            note: Some(match found_sym {
+                Some(s) if s.st_shndx == 0 || s.st_value == 0 || s.is_import() => {
+                    "Simbol berstatus IMPORTED/UNDEFINED (offset 0x0) — bukan alamat fungsi lokal yang valid"
                 }
-                .to_string(),
-            ),
+                Some(_) => {
+                    "Simbol terdefinisi di ELF .dynsym; pemanggilan runtime belum terobservasi (UNKNOWN)"
+                }
+                None => "Simbol tidak ditemukan di ELF .dynsym; status runtime UNKNOWN",
+            }.to_string()),
         });
     }
     Ok((arch_str, out))

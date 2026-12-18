@@ -6,6 +6,7 @@ pub mod error;
 pub mod frida;
 pub mod models;
 pub mod patch;
+pub mod phase10;
 pub mod probes;
 pub mod report_v2;
 pub mod sys;

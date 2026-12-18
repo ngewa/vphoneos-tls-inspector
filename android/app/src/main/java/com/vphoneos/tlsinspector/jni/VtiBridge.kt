@@ -77,4 +77,14 @@ object VtiBridge {
         configValue: String,
         auditLogPath: String
     ): String
+
+    // Phase 10: Real-World TLS Validation & Report V3
+    external fun nativeRunPhase10ReportV3(
+        targetPkg: String,
+        browserVisible: Int,
+        targetVisible: Int,
+        targetTlsOk: Int,
+        targetDecrypted: Int,
+        asMarkdown: Boolean
+    ): String
 }

@@ -688,21 +688,24 @@ fun ReportsScreen(
     onCopyText: (label: String, text: String) -> Unit,
     onShareText: (subject: String, text: String) -> Unit
 ) {
-    var selectedPhase by remember { mutableIntStateOf(0) } // 0=Phase 1-2, 1=Phase 3, 2=Phase 5-9
+    var selectedPhase by remember { mutableIntStateOf(0) } // 0=Phase 1-2, 1=Phase 3, 2=Phase 5-9, 3=Phase 10
     val jsonContent: String? = when (selectedPhase) {
         0 -> vm.reportJson
         1 -> vm.buildPhase3ReportJson()
-        else -> vm.reportV2Json
+        2 -> vm.reportV2Json
+        else -> vm.reportV3Json
     }
     val mdContent: String? = when (selectedPhase) {
         0 -> vm.reportMarkdown
         1 -> vm.buildPhase3ReportMarkdown()
-        else -> vm.reportV2Markdown
+        2 -> vm.reportV2Markdown
+        else -> vm.reportV3Markdown
     }
     val prefix = when (selectedPhase) {
         0 -> "vti_report_phase1_2"
         1 -> "vti_report_phase3"
-        else -> "vti_report_phase5_9"
+        2 -> "vti_report_phase5_9"
+        else -> "vti_report_phase10_v3"
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -726,6 +729,11 @@ fun ReportsScreen(
                 onClick = { selectedPhase = 2 },
                 label = { Text("Phase 5–9 (Lanjutan)") }
             )
+            FilterChip(
+                selected = selectedPhase == 3,
+                onClick = { selectedPhase = 3 },
+                label = { Text("Phase 10 (Report V3)") }
+            )
         }
         if (selectedPhase == 1) {
             OutlinedButton(
@@ -743,6 +751,13 @@ fun ReportsScreen(
                 enabled = !vm.isPhase5Busy
             ) {
                 Text(if (vm.isPhase5Busy) "Menghasilkan Laporan V2..." else "Buat Laporan Phase 5–9")
+            }
+        } else if (selectedPhase == 3) {
+            Button(
+                onClick = { vm.runPhase10ReportV3() },
+                enabled = !vm.isPhase5Busy
+            ) {
+                Text(if (vm.isPhase5Busy) "Menghasilkan Report V3..." else "Buat Laporan Phase 10 (V3)")
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -803,7 +818,8 @@ fun ReportsScreen(
                 text = mdContent ?: when (selectedPhase) {
                     0 -> "Belum ada laporan Phase 1–2. Jalankan pemindaian pada tab Dashboard atau Pemindaian."
                     1 -> "Data Phase 3 siap diekspor."
-                    else -> "Belum ada laporan Phase 5–9. Ketuk 'Buat Laporan Phase 5–9' di atas."
+                    2 -> "Belum ada laporan Phase 5–9. Ketuk 'Buat Laporan Phase 5–9' di atas."
+                    else -> "Belum ada laporan Phase 10 (V3). Ketuk 'Buat Laporan Phase 10 (V3)' di atas."
                 },
                 modifier = Modifier
                     .fillMaxSize()
