@@ -2,6 +2,7 @@ package com.vphoneos.tlsinspector.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -113,7 +114,9 @@ private fun FridaJsonCard(title: String, body: String) {
                     Icon(Icons.Default.ContentCopy, contentDescription = "Salin", modifier = Modifier.size(16.dp))
                 }
             }
-            Text(body, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            SelectionContainer {
+                Text(body, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            }
         }
     }
 }

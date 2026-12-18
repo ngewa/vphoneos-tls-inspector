@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -49,6 +50,7 @@ enum class ScreenTab(val label: String) {
     TlsStack("Cronet/SSL"),
     Reports("Laporan"),
     Settings("Pengaturan"),
+    Changelog("Changelog Update"),
     About("Tentang"),
     OperationMode("Mode"),
     PatchAuth("Otorisasi"),
@@ -272,6 +274,7 @@ fun InspectorApp(vm: InspectorViewModel) {
                             }
                         )
                         ScreenTab.Settings -> SettingsScreen(vm)
+                        ScreenTab.Changelog -> ChangelogScreen(vm)
                         ScreenTab.About -> AboutScreen(vm)
                         ScreenTab.OperationMode -> OperationModeScreen(vm)
                         ScreenTab.PatchAuth -> PatchAuthorizationScreen(vm)
@@ -825,20 +828,22 @@ fun ReportsScreen(
             color = MaterialTheme.colorScheme.surfaceVariant,
             shape = MaterialTheme.shapes.medium
         ) {
-            Text(
-                text = mdContent ?: when (selectedPhase) {
-                    0 -> "Belum ada laporan Phase 1–2. Jalankan pemindaian pada tab Dashboard atau Pemindaian."
-                    1 -> "Data Phase 3 siap diekspor."
-                    2 -> "Belum ada laporan Phase 5–9. Ketuk 'Buat Laporan Phase 5–9' di atas."
-                    else -> "Belum ada laporan Phase 10 (V3). Ketuk 'Buat Laporan Phase 10 (V3)' di atas."
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.bodySmall
-            )
+            SelectionContainer {
+                Text(
+                    text = mdContent ?: when (selectedPhase) {
+                        0 -> "Belum ada laporan Phase 1–2. Jalankan pemindaian pada tab Dashboard atau Pemindaian."
+                        1 -> "Data Phase 3 siap diekspor."
+                        2 -> "Belum ada laporan Phase 5–9. Ketuk 'Buat Laporan Phase 5–9' di atas."
+                        else -> "Belum ada laporan Phase 10 (V3). Ketuk 'Buat Laporan Phase 10 (V3)' di atas."
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
         }
     }
 }
@@ -938,6 +943,8 @@ fun UpdateNotificationBanner(
     vm: InspectorViewModel,
     update: com.vphoneos.tlsinspector.update.AppUpdateInfo
 ) {
+    var showDetails by remember { mutableStateOf(false) }
+    val sizeMb = if (update.sizeBytes > 0) "%.2f MB".format(update.sizeBytes / (1024.0 * 1024.0)) else "—"
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer
@@ -963,8 +970,31 @@ fun UpdateNotificationBanner(
                     fontWeight = FontWeight.Bold
                 )
             }
+            SelectionContainer {
+                Text(
+                    "Aset: ${update.assetName} ($sizeMb) | SHA-256: ${update.expectedSha256?.take(16) ?: "—"}…",
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
             vm.updateStatusText?.let { status ->
-                Text(status, style = MaterialTheme.typography.bodySmall)
+                SelectionContainer {
+                    Text(status, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (showDetails && update.releaseNotes.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp)
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = update.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(8.dp)
+                        )
+                    }
+                }
             }
             if (vm.isDownloadingUpdate) {
                 if (vm.updateProgress > 0f) {
@@ -994,11 +1024,82 @@ fun UpdateNotificationBanner(
                     )
                 }
                 OutlinedButton(
+                    onClick = { showDetails = !showDetails },
+                    enabled = !vm.isDownloadingUpdate
+                ) {
+                    Text(if (showDetails) "Tutup Info" else "Detail")
+                }
+                OutlinedButton(
                     onClick = { vm.dismissUpdateBanner() },
                     enabled = !vm.isDownloadingUpdate
                 ) {
                     Text("Nanti")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun ChangelogScreen(vm: InspectorViewModel) {
+    LaunchedEffect(Unit) {
+        if (vm.releaseChangelog.isEmpty() && !vm.isLoadingChangelog) {
+            vm.loadChangelogHistory()
+        }
+    }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text("Changelog & Info Update", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Versi terpasang: v${vm.appVersionName} | Core: ${vm.coreVersion}", style = MaterialTheme.typography.bodySmall)
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        vm.checkForAppUpdate(silent = false)
+                        vm.loadChangelogHistory()
+                    },
+                    enabled = !vm.isCheckingUpdate && !vm.isLoadingChangelog
+                ) {
+                    Text(if (vm.isCheckingUpdate || vm.isLoadingChangelog) "Memuat..." else "Periksa Update & Muat Riwayat")
+                }
+                if (vm.availableUpdate != null) {
+                    Button(
+                        onClick = { vm.downloadAndInstallUpdate() },
+                        enabled = !vm.isDownloadingUpdate
+                    ) {
+                        Text(if (vm.downloadedApkFile?.exists() == true) "Pasang" else "Unduh & Pasang")
+                    }
+                }
+            }
+        }
+        vm.availableUpdate?.let { upd ->
+            item {
+                val sizeMb = if (upd.sizeBytes > 0) "%.2f MB".format(upd.sizeBytes / (1024.0 * 1024.0)) else "—"
+                StatusCard(
+                    title = "Detail Update Terbaru: ${upd.tagName}",
+                    value = "Tanggal: ${upd.publishedAt.ifBlank { "—" }}\n" +
+                        "Berkas: ${upd.assetName} ($sizeMb)\n" +
+                        "SHA-256: ${upd.expectedSha256 ?: "—"}\n\n" +
+                        upd.releaseNotes.ifBlank { "Tidak ada catatan rilis." },
+                    verdictBadge = "PASS"
+                )
+            }
+        }
+        vm.changelogError?.let { err ->
+            item { StatusCard("Gagal Memuat Changelog", err, verdictBadge = "WARN") }
+        }
+        if (vm.releaseChangelog.isNotEmpty()) {
+            items(vm.releaseChangelog) { rel ->
+                val sizeMb = if (rel.sizeBytes > 0) "%.2f MB".format(rel.sizeBytes / (1024.0 * 1024.0)) else "—"
+                val isCurrent = rel.version == vm.appVersionName
+                StatusCard(
+                    title = "${rel.tagName}${if (isCurrent) " (Terpasang)" else ""}",
+                    value = "Rilis: ${rel.publishedAt.ifBlank { "—" }} | $sizeMb | ${rel.assetName}\n" +
+                        "SHA-256: ${rel.expectedSha256?.take(24) ?: "—"}…\n\n" +
+                        rel.releaseNotes.ifBlank { "Tidak ada catatan rilis." },
+                    verdictBadge = if (isCurrent) "PASS" else null
+                )
             }
         }
     }

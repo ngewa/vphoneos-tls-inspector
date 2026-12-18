@@ -92,6 +92,7 @@ val AppDrawerGroups: List<DrawerMenuGroup> = listOf(
         title = "Sistem",
         items = listOf(
             DrawerMenuItem(ScreenTab.Settings, "Pengaturan", Icons.Default.Settings),
+            DrawerMenuItem(ScreenTab.Changelog, "Changelog Update", Icons.Default.NewReleases),
             DrawerMenuItem(ScreenTab.About, "Tentang", Icons.Default.Info)
         )
     )

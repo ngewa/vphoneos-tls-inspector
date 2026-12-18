@@ -72,6 +72,29 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
         private set
     var updateBannerDismissed by mutableStateOf(false)
         private set
+    var releaseChangelog by mutableStateOf<List<AppUpdateInfo>>(emptyList())
+        private set
+    var isLoadingChangelog by mutableStateOf(false)
+        private set
+    var changelogError by mutableStateOf<String?>(null)
+        private set
+
+    fun loadChangelogHistory() {
+        if (isLoadingChangelog) return
+        isLoadingChangelog = true
+        changelogError = null
+        viewModelScope.launch {
+            try {
+                releaseChangelog = withContext(Dispatchers.IO) {
+                    AppUpdater.fetchReleaseHistory(15)
+                }
+            } catch (t: Throwable) {
+                changelogError = t.message ?: "Gagal memuat riwayat rilis"
+            } finally {
+                isLoadingChangelog = false
+            }
+        }
+    }
 
     init {
         loadVersionAndEnvironment()
