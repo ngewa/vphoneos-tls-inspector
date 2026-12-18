@@ -1222,3 +1222,17 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeKillNe
     };
     to_jstring(&mut env, &out)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeCheckTargetAppRunning(
+    mut env: JNIEnv,
+    _class: JClass,
+    package_name: JString,
+    use_root: jni::sys::jboolean,
+) -> jstring {
+    let pkg = jstr_to_string(&mut env, &package_name);
+    let st = net_processes::check_target_package_running(Path::new("/proc"), &pkg, use_root != 0);
+    let out = serde_json::to_string_pretty(&st)
+        .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()));
+    to_jstring(&mut env, &out)
+}

@@ -738,6 +738,24 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
         private set
     var netProcMessage by mutableStateOf<String?>(null)
         private set
+    var targetRunningJson by mutableStateOf<String?>(null)
+        private set
+
+    fun checkTargetAppRunning(pkg: String, useRoot: Boolean) {
+        if (isNetProcBusy) return
+        isNetProcBusy = true
+        viewModelScope.launch {
+            try {
+                targetRunningJson = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeCheckTargetAppRunning(pkg.trim(), useRoot)
+                }
+            } catch (t: Throwable) {
+                netProcMessage = t.message
+            } finally {
+                isNetProcBusy = false
+            }
+        }
+    }
 
     fun refreshNetProcesses(useRoot: Boolean) {
         if (isNetProcBusy) return

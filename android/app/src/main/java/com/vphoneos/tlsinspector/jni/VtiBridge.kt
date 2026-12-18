@@ -109,4 +109,5 @@ object VtiBridge {
         useRoot: Boolean,
         userConfirmed: Boolean
     ): String
+    external fun nativeCheckTargetAppRunning(packageName: String, useRoot: Boolean): String
 }

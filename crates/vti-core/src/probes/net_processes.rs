@@ -233,3 +233,111 @@ pub fn kill_network_process(
         message: format!("Sinyal SIG{} berhasil dikirim ke PID {} ({})", sig, pid, expected_name),
     })
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TargetRunningProcessDetail {
+    pub pid: u32,
+    pub uid: Option<u32>,
+    pub name: String,
+    pub cmdline: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TargetAppRunningStatus {
+    pub package_name: String,
+    pub is_running: bool,
+    pub status_label: String,
+    pub process_count: usize,
+    pub processes: Vec<TargetRunningProcessDetail>,
+    pub note: String,
+}
+
+/// Memeriksa apakah APK / package target sedang berjalan di `/proc` (atau via `su` jika diaktifkan).
+pub fn check_target_package_running(
+    proc_root: &Path,
+    package_name: &str,
+    use_root: bool,
+) -> TargetAppRunningStatus {
+    let target = package_name.trim();
+    if target.is_empty() {
+        return TargetAppRunningStatus {
+            package_name: String::new(),
+            is_running: false,
+            status_label: "UNKNOWN".to_string(),
+            process_count: 0,
+            processes: Vec::new(),
+            note: "Masukkan atau pilih package name target terlebih dahulu.".to_string(),
+        };
+    }
+
+    let mut found = Vec::new();
+    let mut seen_pids = std::collections::HashSet::new();
+
+    if let Ok(entries) = fs::read_dir(proc_root) {
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let (name, cmdline, uid) = read_proc_name_and_cmd(proc_root, pid);
+            if name.contains(target) || cmdline.contains(target) {
+                if seen_pids.insert(pid) {
+                    found.push(TargetRunningProcessDetail {
+                        pid,
+                        uid,
+                        name,
+                        cmdline,
+                        source: "/proc".to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    if use_root {
+        let su_cmd = "for p in /proc/[0-9]*; do pid=${p#/proc/}; cmd=$(tr '\\0' ' ' < \"$p/cmdline\" 2>/dev/null); [ -z \"$cmd\" ] && cmd=$(cat \"$p/comm\" 2>/dev/null); echo \"$pid|$cmd\"; done";
+        if let Ok(out) = Command::new("su").args(["-c", su_cmd]).output() {
+            if out.status.success() {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    let Some((pid_s, cmd)) = line.split_once('|') else { continue };
+                    let Ok(pid) = pid_s.trim().parse::<u32>() else { continue };
+                    if cmd.contains(target) && seen_pids.insert(pid) {
+                        let name = cmd.split_whitespace().next().unwrap_or(target).to_string();
+                        found.push(TargetRunningProcessDetail {
+                            pid,
+                            uid: None,
+                            name,
+                            cmdline: cmd.trim().to_string(),
+                            source: "su:/proc".to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    let is_running = !found.is_empty();
+    let status_label = if is_running {
+        "RUNNING".to_string()
+    } else if use_root {
+        "NOT_RUNNING".to_string()
+    } else {
+        "NOT_FOUND_NON_ROOT".to_string()
+    };
+    let note = if is_running {
+        format!("Package '{}' terdeteksi aktif ({} proses).", target, found.len())
+    } else if use_root {
+        format!("Package '{}' tidak ditemukan berjalan (sudah dicek via su).", target)
+    } else {
+        format!("Package '{}' tidak terlihat dari /proc non-root. Aktifkan 'Gunakan Root (su)' jika perangkat membatasi visibilitas /proc.", target)
+    };
+
+    TargetAppRunningStatus {
+        package_name: target.to_string(),
+        is_running,
+        status_label,
+        process_count: found.len(),
+        processes: found,
+        note,
+    }
+}

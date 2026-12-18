@@ -12,8 +12,8 @@ android {
         applicationId = "com.vphoneos.tlsinspector"
         minSdk = 24
         targetSdk = 34
-        versionCode = 31
-        versionName = "2.3.0"
+        versionCode = 32
+        versionName = "2.4.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
