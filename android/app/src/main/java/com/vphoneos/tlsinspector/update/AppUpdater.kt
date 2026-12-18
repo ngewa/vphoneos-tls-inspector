@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -20,12 +21,15 @@ data class AppUpdateInfo(
     val sizeBytes: Long,
     val expectedSha256: String?,
     val releaseNotes: String,
-    val htmlUrl: String
+    val htmlUrl: String,
+    val publishedAt: String = ""
 )
 
 object AppUpdater {
     private const val RELEASES_API_URL =
         "https://api.github.com/repos/ngewa/vphoneos-tls-inspector/releases/latest"
+    private const val RELEASES_LIST_API_URL =
+        "https://api.github.com/repos/ngewa/vphoneos-tls-inspector/releases"
     private const val ALLOWED_DOWNLOAD_PREFIX =
         "https://github.com/ngewa/vphoneos-tls-inspector/releases/download/"
 
@@ -62,11 +66,39 @@ object AppUpdater {
         }
         val body = conn.inputStream.bufferedReader().use { it.readText() }
         val json = JSONObject(body)
-        val tagName = json.optString("tag_name", "").trim()
-        val remoteVersion = tagName.removePrefix("v").trim()
-        if (remoteVersion.isEmpty() || compareSemVer(remoteVersion, currentVersion) <= 0) {
+        val info = parseReleaseJson(json) ?: return null
+        if (compareSemVer(info.version, currentVersion) <= 0) {
             return null
         }
+        return info
+    }
+
+    fun fetchReleaseHistory(limit: Int = 15): List<AppUpdateInfo> {
+        val conn = (URL("$RELEASES_LIST_API_URL?per_page=$limit").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "vphoneos-tls-inspector")
+            connectTimeout = 10000
+            readTimeout = 15000
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            throw IllegalStateException("GitHub API mengembalikan HTTP $code")
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val arr = JSONArray(body)
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                parseReleaseJson(obj)?.let { add(it) }
+            }
+        }
+    }
+
+    private fun parseReleaseJson(json: JSONObject): AppUpdateInfo? {
+        val tagName = json.optString("tag_name", "").trim()
+        val remoteVersion = tagName.removePrefix("v").trim()
+        if (remoteVersion.isEmpty()) return null
 
         val assets = json.optJSONArray("assets") ?: return null
         var selectedAsset: JSONObject? = null
@@ -98,7 +130,8 @@ object AppUpdater {
             sizeBytes = asset.optLong("size", 0L),
             expectedSha256 = sha256,
             releaseNotes = json.optString("body", "").trim(),
-            htmlUrl = json.optString("html_url", "")
+            htmlUrl = json.optString("html_url", ""),
+            publishedAt = json.optString("published_at", "").trim()
         )
     }
 
