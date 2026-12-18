@@ -87,4 +87,16 @@ object VtiBridge {
         targetDecrypted: Int,
         asMarkdown: Boolean
     ): String
+
+    // Phase 11: In-App Frida Client & Runtime Instrumentation
+    external fun nativeFridaClientConnect(endpoint: String): String
+    external fun nativeFridaClientDisconnect(): String
+    external fun nativeFridaClientEnumerateProcesses(endpoint: String): String
+    external fun nativeFridaClientAttachAndLoad(
+        endpoint: String,
+        pid: Int,
+        packageName: String
+    ): String
+    external fun nativeFridaClientDetach(): String
+    external fun nativeFridaClientBuildReportV4(targetPkg: String, asMarkdown: Boolean): String
 }

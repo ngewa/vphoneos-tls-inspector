@@ -59,6 +59,7 @@ enum class ScreenTab(val label: String) {
     RuntimeObs("Runtime TLS"),
     AuditLog("Audit Log"),
     FridaMgr("Frida"),
+    FridaRuntime("Frida Runtime"),
     TlsDeep("TLS Deep Analysis"),
     EvidenceExp("Evidence Explorer"),
     RootCause("Root Cause"),
@@ -281,6 +282,16 @@ fun InspectorApp(vm: InspectorViewModel) {
                         ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
                         ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
                         ScreenTab.FridaMgr -> FridaManagerScreen()
+                        ScreenTab.FridaRuntime -> FridaRuntimeScreen(
+                            onExportReportV4Json = { content ->
+                                pendingExportContent = content
+                                exportLauncher.launch("vti_report_v4.json")
+                            },
+                            onExportReportV4Md = { content ->
+                                pendingExportContent = content
+                                exportLauncher.launch("vti_report_v4.md")
+                            }
+                        )
                         ScreenTab.TlsDeep -> TlsDeepAnalysisScreen(vm)
                         ScreenTab.EvidenceExp -> EvidenceExplorerScreen(vm)
                         ScreenTab.RootCause -> RootCauseAnalysisScreen(vm)

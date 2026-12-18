@@ -72,6 +72,7 @@ val AppDrawerGroups: List<DrawerMenuGroup> = listOf(
             DrawerMenuItem(ScreenTab.RollbackHist, "Rollback", Icons.Default.Restore),
             DrawerMenuItem(ScreenTab.RuntimeObs, "Runtime TLS", Icons.Default.Visibility),
             DrawerMenuItem(ScreenTab.FridaMgr, "Frida", Icons.Default.Terminal),
+            DrawerMenuItem(ScreenTab.FridaRuntime, "Frida Runtime", Icons.Default.PlayCircle),
             DrawerMenuItem(ScreenTab.AuditLog, "Audit Log", Icons.Default.History)
         )
     ),

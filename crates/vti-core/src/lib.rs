@@ -4,6 +4,7 @@ pub mod correlation;
 pub mod engine;
 pub mod error;
 pub mod frida;
+pub mod frida_client;
 pub mod models;
 pub mod patch;
 pub mod phase10;
