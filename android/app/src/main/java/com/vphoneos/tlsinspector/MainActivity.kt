@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -34,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vphoneos.tlsinspector.crash.CrashLogger
 import com.vphoneos.tlsinspector.ui.*
 import com.vphoneos.tlsinspector.ui.theme.VtiTheme
 import kotlinx.coroutines.launch
@@ -58,7 +58,13 @@ enum class ScreenTab(val label: String) {
     RollbackHist("Rollback"),
     RuntimeObs("Runtime TLS"),
     AuditLog("Audit Log"),
-    FridaMgr("Frida")
+    FridaMgr("Frida"),
+    FridaRuntime("Frida Runtime"),
+    TlsDeep("TLS Deep Analysis"),
+    EvidenceExp("Evidence Explorer"),
+    RootCause("Root Cause"),
+    Remediation("Remediation Center"),
+    BeforeAfter("Before / After")
 }
 
 class MainActivity : ComponentActivity() {
@@ -84,11 +90,13 @@ fun InspectorApp(vm: InspectorViewModel) {
     var expRingkasan by rememberSaveable { mutableStateOf(true) }
     var expDiagnostik by rememberSaveable { mutableStateOf(true) }
     var expFridaPatch by rememberSaveable { mutableStateOf(true) }
+    var expDiagLanjut by rememberSaveable { mutableStateOf(true) }
     var expSistem by rememberSaveable { mutableStateOf(true) }
     val expandedGroups = mapOf(
         "ringkasan" to expRingkasan,
         "diagnostik" to expDiagnostik,
         "frida_patch" to expFridaPatch,
+        "diagnostik_lanjutan" to expDiagLanjut,
         "sistem" to expSistem
     )
 
@@ -96,6 +104,53 @@ fun InspectorApp(vm: InspectorViewModel) {
     val scope = rememberCoroutineScope()
     var pendingExportContent by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    var pendingCrash by remember { mutableStateOf(CrashLogger.getPendingCrashReport(context)) }
+
+    if (pendingCrash != null) {
+        val (crashText, crashPath) = pendingCrash!!
+        AlertDialog(
+            onDismissRequest = {
+                CrashLogger.clearPendingCrashReport(context)
+                pendingCrash = null
+            },
+            title = { Text("Crash Terakhir Terdeteksi") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Log tersimpan di: ${crashPath ?: "/sdcard/logs-vti.md"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.heightIn(max = 260.dp).fillMaxWidth()
+                    ) {
+                        Text(
+                            text = crashText.take(2500),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(8.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    copyToClipboard(context, "Crash Log", crashText)
+                }) { Text("Salin") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { shareText(context, "VTI Crash Log", crashText) }) { Text("Bagikan") }
+                    TextButton(onClick = {
+                        CrashLogger.clearPendingCrashReport(context)
+                        pendingCrash = null
+                    }) { Text("Tutup") }
+                }
+            }
+        )
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -122,10 +177,12 @@ fun InspectorApp(vm: InspectorViewModel) {
                         "ringkasan" -> expRingkasan = !expRingkasan
                         "diagnostik" -> expDiagnostik = !expDiagnostik
                         "frida_patch" -> expFridaPatch = !expFridaPatch
+                        "diagnostik_lanjutan" -> expDiagLanjut = !expDiagLanjut
                         "sistem" -> expSistem = !expSistem
                     }
                 },
                 onSelectTab = { tab ->
+                    CrashLogger.breadcrumb("Tab -> ${tab.name}")
                     currentTabName = tab.name
                     scope.launch { drawerState.close() }
                 }
@@ -178,61 +235,68 @@ fun InspectorApp(vm: InspectorViewModel) {
                 )
             }
         ) { innerPadding ->
-            SelectionContainer {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .padding(16.dp)
-                ) {
-                    val availUpd = vm.availableUpdate
-                    if (availUpd != null && !vm.updateBannerDismissed) {
-                        UpdateNotificationBanner(vm = vm, update = availUpd)
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when (currentTab) {
-                            ScreenTab.Dashboard -> DashboardScreen(vm)
-                            ScreenTab.Environment -> EnvironmentScreen(vm)
-                            ScreenTab.Scan -> ScanScreen(vm)
-                            ScreenTab.Processes -> ProcessesScreen(vm)
-                            ScreenTab.Libraries -> LibrariesScreen(vm)
-                            ScreenTab.TlsStack -> TlsStackScreen(vm)
-                            ScreenTab.Reports -> ReportsScreen(
-                                vm = vm,
-                                onExportJson = {
-                                    pendingExportContent = vm.reportJson
-                                    exportLauncher.launch("vti_report.json")
-                                },
-                                onExportMarkdown = {
-                                    pendingExportContent = vm.reportMarkdown
-                                    exportLauncher.launch("vti_report.md")
-                                },
-                                onCopyJson = {
-                                    vm.reportJson?.let { copyToClipboard(context, "Laporan JSON", it) }
-                                },
-                                onCopyMarkdown = {
-                                    vm.reportMarkdown?.let { copyToClipboard(context, "Laporan Markdown", it) }
-                                },
-                                onShareMarkdown = {
-                                    vm.reportMarkdown?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (Markdown)", it) }
-                                },
-                                onShareJson = {
-                                    vm.reportJson?.let { shareText(context, "Laporan VPhoneOS TLS Inspector (JSON)", it) }
-                                }
-                            )
-                            ScreenTab.Settings -> SettingsScreen(vm)
-                            ScreenTab.About -> AboutScreen(vm)
-                            ScreenTab.OperationMode -> OperationModeScreen(vm)
-                            ScreenTab.PatchAuth -> PatchAuthorizationScreen(vm)
-                            ScreenTab.PatchPlan -> PatchPlanPreviewScreen(vm)
-                            ScreenTab.BackupMgr -> BackupManagerScreen(vm)
-                            ScreenTab.PatchExec -> PatchExecutionScreen(vm)
-                            ScreenTab.RollbackHist -> RollbackHistoryScreen(vm)
-                            ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
-                            ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
-                            ScreenTab.FridaMgr -> FridaManagerScreen()
-                        }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(16.dp)
+            ) {
+                val availUpd = vm.availableUpdate
+                if (availUpd != null && !vm.updateBannerDismissed) {
+                    UpdateNotificationBanner(vm = vm, update = availUpd)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (currentTab) {
+                        ScreenTab.Dashboard -> DashboardScreen(vm)
+                        ScreenTab.Environment -> EnvironmentScreen(vm)
+                        ScreenTab.Scan -> ScanScreen(vm)
+                        ScreenTab.Processes -> ProcessesScreen(vm)
+                        ScreenTab.Libraries -> LibrariesScreen(vm)
+                        ScreenTab.TlsStack -> TlsStackScreen(vm)
+                        ScreenTab.Reports -> ReportsScreen(
+                            vm = vm,
+                            onExportJson = { fileName, content ->
+                                pendingExportContent = content
+                                exportLauncher.launch(fileName)
+                            },
+                            onExportMarkdown = { fileName, content ->
+                                pendingExportContent = content
+                                exportLauncher.launch(fileName)
+                            },
+                            onCopyText = { label, text ->
+                                copyToClipboard(context, label, text)
+                            },
+                            onShareText = { subject, text ->
+                                shareText(context, subject, text)
+                            }
+                        )
+                        ScreenTab.Settings -> SettingsScreen(vm)
+                        ScreenTab.About -> AboutScreen(vm)
+                        ScreenTab.OperationMode -> OperationModeScreen(vm)
+                        ScreenTab.PatchAuth -> PatchAuthorizationScreen(vm)
+                        ScreenTab.PatchPlan -> PatchPlanPreviewScreen(vm)
+                        ScreenTab.BackupMgr -> BackupManagerScreen(vm)
+                        ScreenTab.PatchExec -> PatchExecutionScreen(vm)
+                        ScreenTab.RollbackHist -> RollbackHistoryScreen(vm)
+                        ScreenTab.RuntimeObs -> RuntimeObserverScreen(vm)
+                        ScreenTab.AuditLog -> AuditLogViewerScreen(vm)
+                        ScreenTab.FridaMgr -> FridaManagerScreen()
+                        ScreenTab.FridaRuntime -> FridaRuntimeScreen(
+                            onExportReportV4Json = { content ->
+                                pendingExportContent = content
+                                exportLauncher.launch("vti_report_v4.json")
+                            },
+                            onExportReportV4Md = { content ->
+                                pendingExportContent = content
+                                exportLauncher.launch("vti_report_v4.md")
+                            }
+                        )
+                        ScreenTab.TlsDeep -> TlsDeepAnalysisScreen(vm)
+                        ScreenTab.EvidenceExp -> EvidenceExplorerScreen(vm)
+                        ScreenTab.RootCause -> RootCauseAnalysisScreen(vm)
+                        ScreenTab.Remediation -> RemediationCenterScreen(vm)
+                        ScreenTab.BeforeAfter -> BeforeAfterComparisonScreen(vm)
                     }
                 }
             }
@@ -630,39 +694,125 @@ fun TlsStackScreen(vm: InspectorViewModel) {
 @Composable
 fun ReportsScreen(
     vm: InspectorViewModel,
-    onExportJson: () -> Unit,
-    onExportMarkdown: () -> Unit,
-    onCopyJson: () -> Unit,
-    onCopyMarkdown: () -> Unit,
-    onShareMarkdown: () -> Unit,
-    onShareJson: () -> Unit
+    onExportJson: (fileName: String, content: String) -> Unit,
+    onExportMarkdown: (fileName: String, content: String) -> Unit,
+    onCopyText: (label: String, text: String) -> Unit,
+    onShareText: (subject: String, text: String) -> Unit
 ) {
+    var selectedPhase by remember { mutableIntStateOf(0) } // 0=Phase 1-2, 1=Phase 3, 2=Phase 5-9, 3=Phase 10
+    val jsonContent: String? = when (selectedPhase) {
+        0 -> vm.reportJson
+        1 -> vm.buildPhase3ReportJson()
+        2 -> vm.reportV2Json
+        else -> vm.reportV3Json
+    }
+    val mdContent: String? = when (selectedPhase) {
+        0 -> vm.reportMarkdown
+        1 -> vm.buildPhase3ReportMarkdown()
+        2 -> vm.reportV2Markdown
+        else -> vm.reportV3Markdown
+    }
+    val prefix = when (selectedPhase) {
+        0 -> "vti_report_phase1_2"
+        1 -> "vti_report_phase3"
+        2 -> "vti_report_phase5_9"
+        else -> "vti_report_phase10_v3"
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Laporan Diagnostik", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = selectedPhase == 0,
+                onClick = { selectedPhase = 0 },
+                label = { Text("Phase 1–2") }
+            )
+            FilterChip(
+                selected = selectedPhase == 1,
+                onClick = { selectedPhase = 1 },
+                label = { Text("Phase 3 (Patch & Audit)") }
+            )
+            FilterChip(
+                selected = selectedPhase == 2,
+                onClick = { selectedPhase = 2 },
+                label = { Text("Phase 5–9 (Lanjutan)") }
+            )
+            FilterChip(
+                selected = selectedPhase == 3,
+                onClick = { selectedPhase = 3 },
+                label = { Text("Phase 10 (Report V3)") }
+            )
+        }
+        if (selectedPhase == 1) {
+            OutlinedButton(
+                onClick = {
+                    vm.refreshBackups()
+                    vm.refreshAuditHistory()
+                },
+                enabled = !vm.isPhase3Busy
+            ) {
+                Text("Segarkan Data Phase 3 (Backup & Audit)")
+            }
+        } else if (selectedPhase == 2) {
+            Button(
+                onClick = { vm.runDiagnosticReportV2() },
+                enabled = !vm.isPhase5Busy
+            ) {
+                Text(if (vm.isPhase5Busy) "Menghasilkan Laporan V2..." else "Buat Laporan Phase 5–9")
+            }
+        } else if (selectedPhase == 3) {
+            Button(
+                onClick = { vm.runPhase10ReportV3() },
+                enabled = !vm.isPhase5Busy
+            ) {
+                Text(if (vm.isPhase5Busy) "Menghasilkan Report V3..." else "Buat Laporan Phase 10 (V3)")
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onExportJson, enabled = vm.reportJson != null) { Text("Ekspor JSON") }
-            OutlinedButton(onClick = onExportMarkdown, enabled = vm.reportMarkdown != null) { Text("Ekspor Markdown") }
+            Button(
+                onClick = { jsonContent?.let { onExportJson("$prefix.json", it) } },
+                enabled = jsonContent != null
+            ) { Text("Ekspor JSON") }
+            OutlinedButton(
+                onClick = { mdContent?.let { onExportMarkdown("$prefix.md", it) } },
+                enabled = mdContent != null
+            ) { Text("Ekspor Markdown") }
         }
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(onClick = onCopyJson, enabled = vm.reportJson != null) {
+            OutlinedButton(
+                onClick = { jsonContent?.let { onCopyText("Laporan JSON", it) } },
+                enabled = jsonContent != null
+            ) {
                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Salin JSON")
             }
-            OutlinedButton(onClick = onCopyMarkdown, enabled = vm.reportMarkdown != null) {
+            OutlinedButton(
+                onClick = { mdContent?.let { onCopyText("Laporan Markdown", it) } },
+                enabled = mdContent != null
+            ) {
                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Salin Markdown")
             }
-            OutlinedButton(onClick = onShareMarkdown, enabled = vm.reportMarkdown != null) {
+            OutlinedButton(
+                onClick = { mdContent?.let { onShareText("Laporan VPhoneOS TLS Inspector (Markdown)", it) } },
+                enabled = mdContent != null
+            ) {
                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Bagikan MD")
             }
-            OutlinedButton(onClick = onShareJson, enabled = vm.reportJson != null) {
+            OutlinedButton(
+                onClick = { jsonContent?.let { onShareText("Laporan VPhoneOS TLS Inspector (JSON)", it) } },
+                enabled = jsonContent != null
+            ) {
                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Bagikan JSON")
@@ -676,7 +826,12 @@ fun ReportsScreen(
             shape = MaterialTheme.shapes.medium
         ) {
             Text(
-                text = vm.reportMarkdown ?: "Belum ada laporan. Jalankan pemindaian pada tab Dashboard atau Pemindaian.",
+                text = mdContent ?: when (selectedPhase) {
+                    0 -> "Belum ada laporan Phase 1–2. Jalankan pemindaian pada tab Dashboard atau Pemindaian."
+                    1 -> "Data Phase 3 siap diekspor."
+                    2 -> "Belum ada laporan Phase 5–9. Ketuk 'Buat Laporan Phase 5–9' di atas."
+                    else -> "Belum ada laporan Phase 10 (V3). Ketuk 'Buat Laporan Phase 10 (V3)' di atas."
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -692,75 +847,19 @@ fun ReportsScreen(
 fun SettingsScreen(vm: InspectorViewModel) {
     val context = LocalContext.current
     var showAppPicker by remember { mutableStateOf(false) }
-    var appQuery by remember { mutableStateOf("") }
 
     if (showAppPicker) {
-        val installedApps = remember(context) {
-            val pm = context.packageManager
-            pm.getInstalledApplications(0)
-                .map { app ->
-                    val label = pm.getApplicationLabel(app).toString()
-                    val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                    Triple(label, app.packageName, isSystem)
-                }
-                .sortedWith(compareBy<Triple<String, String, Boolean>> { it.third }.thenBy { it.first.lowercase() })
-        }
-        val filteredApps = installedApps.filter { (label, pkg, _) ->
-            appQuery.isBlank() || label.contains(appQuery, ignoreCase = true) || pkg.contains(appQuery, ignoreCase = true)
-        }
-        AlertDialog(
-            onDismissRequest = { showAppPicker = false },
-            title = { Text("Pilih Aplikasi Target") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = appQuery,
-                        onValueChange = { appQuery = it },
-                        label = { Text("Cari nama / package") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                        items(filteredApps.size) { idx ->
-                            val (label, pkg, isSystem) = filteredApps[idx]
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        vm.updateTargetPackageFilter(pkg)
-                                        showAppPicker = false
-                                    }
-                                    .padding(vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = if (isSystem) "$label (Sistem)" else label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = pkg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            HorizontalDivider()
-                        }
-                    }
-                }
+        AppPickerDialog(
+            selectedPackage = vm.targetPackageFilter,
+            onSelectPackage = { pkg ->
+                vm.updateTargetPackageFilter(pkg)
+                showAppPicker = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.updateTargetPackageFilter("")
-                    showAppPicker = false
-                }) { Text("Reset") }
+            onReset = {
+                vm.updateTargetPackageFilter("")
+                showAppPicker = false
             },
-            dismissButton = {
-                TextButton(onClick = { showAppPicker = false }) { Text("Tutup") }
-            }
+            onDismiss = { showAppPicker = false }
         )
     }
 
@@ -798,6 +897,38 @@ fun SettingsScreen(vm: InspectorViewModel) {
                 checked = vm.darkThemeOverride ?: false,
                 onCheckedChange = { vm.setDarkThemeEnabled(it) }
             )
+        }
+        HorizontalDivider()
+        val hasSdAccess = remember(context) { CrashLogger.hasExternalStorageWriteAccess(context) }
+        StatusCard(
+            title = "Auto Crash Logger (/sdcard/logs-vti.md)",
+            value = if (hasSdAccess) {
+                "Aktif — setiap crash otomatis menulis stacktrace, breadcrumbs, thread snapshot & logcat ke /sdcard/logs-vti.md."
+            } else {
+                "Izin 'Akses Semua File' belum aktif untuk menulis langsung ke /sdcard/logs-vti.md (fallback ke folder eksternal aplikasi)."
+            },
+            verdictBadge = if (hasSdAccess) "PASS" else "WARN"
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!hasSdAccess) {
+                Button(onClick = { CrashLogger.openAllFilesAccessSettings(context) }) {
+                    Text("Izinkan /sdcard")
+                }
+            }
+            OutlinedButton(onClick = {
+                val path = CrashLogger.recordHandledError(
+                    context,
+                    "MANUAL_TEST",
+                    IllegalStateException("Uji tulis log diagnostik ke logs-vti.md")
+                )
+                Toast.makeText(
+                    context,
+                    "Log uji disimpan ke: ${path ?: "gagal"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }) {
+                Text("Uji Simpan Log")
+            }
         }
     }
 }

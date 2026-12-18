@@ -60,4 +60,43 @@ object VtiBridge {
         status: String,
         details: String
     ): String
+
+    // Phase 5-9: TLS Deep Analysis, Evidence Correlation, Remediation & Diagnostic Report V2
+    external fun nativeDeepAnalyzeTarget(targetPkg: String): String
+    external fun nativeCorrelateEvidence(targetPkg: String, reqableOutcome: String): String
+    external fun nativeRunDiagnosticReportV2(
+        targetPkg: String,
+        reqableOutcome: String,
+        asMarkdown: Boolean
+    ): String
+    external fun nativeDryRunRemediation(
+        targetPath: String,
+        category: String,
+        ownership: String,
+        configKey: String,
+        configValue: String,
+        auditLogPath: String
+    ): String
+
+    // Phase 10: Real-World TLS Validation & Report V3
+    external fun nativeRunPhase10ReportV3(
+        targetPkg: String,
+        browserVisible: Int,
+        targetVisible: Int,
+        targetTlsOk: Int,
+        targetDecrypted: Int,
+        asMarkdown: Boolean
+    ): String
+
+    // Phase 11: In-App Frida Client & Runtime Instrumentation
+    external fun nativeFridaClientConnect(endpoint: String): String
+    external fun nativeFridaClientDisconnect(): String
+    external fun nativeFridaClientEnumerateProcesses(endpoint: String): String
+    external fun nativeFridaClientAttachAndLoad(
+        endpoint: String,
+        pid: Int,
+        packageName: String
+    ): String
+    external fun nativeFridaClientDetach(): String
+    external fun nativeFridaClientBuildReportV4(targetPkg: String, asMarkdown: Boolean): String
 }

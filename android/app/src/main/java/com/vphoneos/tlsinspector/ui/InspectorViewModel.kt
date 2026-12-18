@@ -515,4 +515,193 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
             updateStatusText = "Gagal membuka installer APK: ${err.message}"
         }
     }
+
+    // =========================================================================
+    // PHASE 5-9: TLS DEEP ANALYSIS, CORRELATION, REMEDIATION & REPORT V2
+    // =========================================================================
+
+    var isPhase5Busy by mutableStateOf(false)
+        private set
+    var phase5Error by mutableStateOf<String?>(null)
+        private set
+    var deepAnalysisJson by mutableStateOf<String?>(null)
+        private set
+    var correlationJson by mutableStateOf<String?>(null)
+        private set
+    var remediationDryRunJson by mutableStateOf<String?>(null)
+        private set
+    var reportV2Json by mutableStateOf<String?>(null)
+        private set
+    var reportV2Markdown by mutableStateOf<String?>(null)
+        private set
+    var reportV3Json by mutableStateOf<String?>(null)
+        private set
+    var reportV3Markdown by mutableStateOf<String?>(null)
+        private set
+
+    fun runDeepAnalysis() {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                deepAnalysisJson = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeDeepAnalyzeTarget(targetPackageFilter.trim())
+                }
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
+
+    fun runEvidenceCorrelation(reqableOutcome: String = "") {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                correlationJson = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeCorrelateEvidence(targetPackageFilter.trim(), reqableOutcome)
+                }
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
+
+    fun runRemediationDryRun(
+        targetPath: String,
+        category: String,
+        ownership: String,
+        configKey: String,
+        configValue: String
+    ) {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                remediationDryRunJson = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeDryRunRemediation(
+                        targetPath.trim(),
+                        category,
+                        ownership,
+                        configKey.trim(),
+                        configValue.trim(),
+                        auditLogFilePath
+                    )
+                }
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
+
+    fun runDiagnosticReportV2(reqableOutcome: String = "") {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                val pkg = targetPackageFilter.trim()
+                val json = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRunDiagnosticReportV2(pkg, reqableOutcome, false)
+                }
+                val md = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRunDiagnosticReportV2(pkg, reqableOutcome, true)
+                }
+                reportV2Json = json
+                reportV2Markdown = md
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
+
+    fun runPhase10ReportV3(
+        browserVisible: Int = -1,
+        targetVisible: Int = -1,
+        targetTlsOk: Int = -1,
+        targetDecrypted: Int = -1
+    ) {
+        if (isPhase5Busy) return
+        isPhase5Busy = true
+        phase5Error = null
+        viewModelScope.launch {
+            try {
+                val pkg = targetPackageFilter.trim()
+                val json = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRunPhase10ReportV3(pkg, browserVisible, targetVisible, targetTlsOk, targetDecrypted, false)
+                }
+                val md = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeRunPhase10ReportV3(pkg, browserVisible, targetVisible, targetTlsOk, targetDecrypted, true)
+                }
+                reportV3Json = json
+                reportV3Markdown = md
+            } catch (t: Throwable) {
+                phase5Error = t.message
+            } finally {
+                isPhase5Busy = false
+            }
+        }
+    }
+
+    fun buildPhase3ReportJson(): String {
+        val obj = JSONObject().apply {
+            put("phase", "PHASE_3_CONTROLLED_PATCH_AND_AUDIT")
+            put("operation_mode", operationMode)
+            put("target_package_filter", targetPackageFilter.trim())
+            put("patch_target_path", patchTargetPath)
+            put("patch_ownership", patchOwnership)
+            put("patch_plan", patchPlanJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject.NULL)
+            put("patch_execution", patchResultJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject.NULL)
+            put("rollback_result", rollbackResultJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject.NULL)
+            put("runtime_tls_observer", runtimeObserveJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject.NULL)
+            put("backups", backupsJson ?: "[]")
+            put("audit_history", auditHistoryJson ?: "[]")
+        }
+        return obj.toString(2)
+    }
+
+    fun buildPhase3ReportMarkdown(): String = buildString {
+        appendLine("# Laporan Phase 3 — Mode, Patch, Backup, Rollback & Audit Log")
+        appendLine()
+        appendLine("- **Mode Operasi**: `$operationMode`")
+        appendLine("- **Filter Paket Target**: `${targetPackageFilter.trim().ifEmpty { "(semua)" }}`")
+        appendLine("- **Target Path Patch**: `${patchTargetPath.ifBlank { "—" }}`")
+        appendLine("- **Ownership**: `$patchOwnership`")
+        appendLine()
+        appendLine("## Patch Plan")
+        appendLine("```json")
+        appendLine(patchPlanJson ?: "{}")
+        appendLine("```")
+        appendLine()
+        appendLine("## Eksekusi Patch")
+        appendLine("```json")
+        appendLine(patchResultJson ?: "{}")
+        appendLine("```")
+        appendLine()
+        appendLine("## Backup & Rollback")
+        appendLine("```json")
+        appendLine(rollbackResultJson ?: backupsJson ?: "[]")
+        appendLine("```")
+        appendLine()
+        appendLine("## Runtime TLS Observer")
+        appendLine("```json")
+        appendLine(runtimeObserveJson ?: "{}")
+        appendLine("```")
+        appendLine()
+        appendLine("## Audit Log")
+        appendLine("```json")
+        appendLine(auditHistoryJson ?: "[]")
+        appendLine("```")
+    }
 }
