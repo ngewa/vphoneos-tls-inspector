@@ -46,6 +46,7 @@ enum class ScreenTab(val label: String) {
     Environment("Lingkungan"),
     Scan("Pemindaian"),
     Processes("Proses"),
+    NetProcesses("Proses IP/Port"),
     Libraries("Library"),
     TlsStack("Cronet/SSL"),
     Reports("Laporan"),
@@ -254,6 +255,7 @@ fun InspectorApp(vm: InspectorViewModel) {
                         ScreenTab.Environment -> EnvironmentScreen(vm)
                         ScreenTab.Scan -> ScanScreen(vm)
                         ScreenTab.Processes -> ProcessesScreen(vm)
+                        ScreenTab.NetProcesses -> NetProcessesScreen(vm)
                         ScreenTab.Libraries -> LibrariesScreen(vm)
                         ScreenTab.TlsStack -> TlsStackScreen(vm)
                         ScreenTab.Reports -> ReportsScreen(

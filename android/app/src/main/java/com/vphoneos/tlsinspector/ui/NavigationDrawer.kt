@@ -55,6 +55,7 @@ val AppDrawerGroups: List<DrawerMenuGroup> = listOf(
             DrawerMenuItem(ScreenTab.Environment, "Lingkungan", Icons.Default.Memory),
             DrawerMenuItem(ScreenTab.Scan, "Pemindaian", Icons.Default.Search),
             DrawerMenuItem(ScreenTab.Processes, "Proses", Icons.Default.ListAlt),
+            DrawerMenuItem(ScreenTab.NetProcesses, "Proses IP/Port", Icons.Default.Router),
             DrawerMenuItem(ScreenTab.Libraries, "Library", Icons.Default.Extension),
             DrawerMenuItem(ScreenTab.TlsStack, "Cronet/SSL", Icons.Default.Security),
             DrawerMenuItem(ScreenTab.Reports, "Laporan", Icons.Default.Description)

@@ -99,4 +99,14 @@ object VtiBridge {
     ): String
     external fun nativeFridaClientDetach(): String
     external fun nativeFridaClientBuildReportV4(targetPkg: String, asMarkdown: Boolean): String
+
+    // Network Processes (IP/Port) & Controlled Kill
+    external fun nativeListNetworkProcesses(useRoot: Boolean): String
+    external fun nativeKillNetworkProcess(
+        pid: Int,
+        expectedName: String,
+        forceKill: Boolean,
+        useRoot: Boolean,
+        userConfirmed: Boolean
+    ): String
 }

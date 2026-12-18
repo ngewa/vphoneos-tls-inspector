@@ -727,4 +727,81 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
         appendLine(auditHistoryJson ?: "[]")
         appendLine("```")
     }
+
+    // =========================================================================
+    // NETWORK PROCESSES (IP/PORT) & CONTROLLED KILL
+    // =========================================================================
+
+    var netProcesses by mutableStateOf<List<NetProcessItem>>(emptyList())
+        private set
+    var isNetProcBusy by mutableStateOf(false)
+        private set
+    var netProcMessage by mutableStateOf<String?>(null)
+        private set
+
+    fun refreshNetProcesses(useRoot: Boolean) {
+        if (isNetProcBusy) return
+        isNetProcBusy = true
+        netProcMessage = null
+        viewModelScope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeListNetworkProcesses(useRoot)
+                }
+                val arr = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: org.json.JSONArray()
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        add(
+                            NetProcessItem(
+                                pid = o.optInt("pid", 0),
+                                uid = if (o.isNull("uid")) null else o.optInt("uid"),
+                                processName = o.optString("process_name", "unknown"),
+                                cmdline = o.optString("cmdline", ""),
+                                protocol = o.optString("protocol", "TCP"),
+                                localIp = o.optString("local_ip", "0.0.0.0"),
+                                localPort = o.optInt("local_port", 0),
+                                remoteIp = o.optString("remote_ip", "0.0.0.0"),
+                                remotePort = o.optInt("remote_port", 0),
+                                state = o.optString("state", "UNKNOWN"),
+                                inode = o.optLong("inode", 0L),
+                                fd = if (o.isNull("fd")) null else o.optInt("fd"),
+                                observationSource = o.optString("observation_source", "/proc/net")
+                            )
+                        )
+                    }
+                }
+                netProcesses = list
+            } catch (t: Throwable) {
+                netProcMessage = t.message ?: "Gagal memuat proses IP/port"
+            } finally {
+                isNetProcBusy = false
+            }
+        }
+    }
+
+    fun killNetProcess(pid: Int, expectedName: String, forceKill: Boolean, useRoot: Boolean) {
+        if (isNetProcBusy) return
+        isNetProcBusy = true
+        viewModelScope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    VtiBridge.nativeKillNetworkProcess(pid, expectedName, forceKill, useRoot, true)
+                }
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                if (obj?.optBoolean("error", false) == true) {
+                    netProcMessage = "${obj.optString("code")}: ${obj.optString("message")}"
+                } else {
+                    netProcMessage = obj?.optString("message") ?: "Proses PID $pid dihentikan"
+                    isNetProcBusy = false
+                    refreshNetProcesses(useRoot)
+                    return@launch
+                }
+            } catch (t: Throwable) {
+                netProcMessage = t.message ?: "Gagal menghentikan proses"
+            } finally {
+                isNetProcBusy = false
+            }
+        }
+    }
 }

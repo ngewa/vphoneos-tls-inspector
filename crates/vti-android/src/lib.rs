@@ -33,7 +33,7 @@ use vti_core::phase10::{
     render_diagnostic_report_v3_markdown, BaselineValidation, BrowserControlValidation,
     ReqableActiveValidation, ReqableValidationMatrix, TargetAppValidation, TriStateEvidence,
 };
-use vti_core::probes::{environment, runtime_tls};
+use vti_core::probes::{environment, net_processes, runtime_tls};
 use vti_core::report_v2::{
     build_diagnostic_report_v2, render_diagnostic_report_v2_markdown, RollbackSummaryInfo,
 };
@@ -1181,6 +1181,44 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeFridaC
         }
     } else {
         error_json("LOCK_ERROR", "Gagal mengunci state Frida runtime")
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeListNetworkProcesses(
+    mut env: JNIEnv,
+    _class: JClass,
+    use_root: jni::sys::jboolean,
+) -> jstring {
+    let entries = net_processes::collect_net_processes(Path::new("/proc"), use_root != 0);
+    let out = serde_json::to_string_pretty(&entries)
+        .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()));
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeKillNetworkProcess(
+    mut env: JNIEnv,
+    _class: JClass,
+    pid: jni::sys::jint,
+    expected_name: JString,
+    force_kill: jni::sys::jboolean,
+    use_root: jni::sys::jboolean,
+    user_confirmed: jni::sys::jboolean,
+) -> jstring {
+    let name = jstr_to_string(&mut env, &expected_name);
+    let out = match net_processes::kill_network_process(
+        Path::new("/proc"),
+        pid.max(0) as u32,
+        &name,
+        force_kill != 0,
+        use_root != 0,
+        user_confirmed != 0,
+    ) {
+        Ok(res) => serde_json::to_string_pretty(&res)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
     };
     to_jstring(&mut env, &out)
 }
