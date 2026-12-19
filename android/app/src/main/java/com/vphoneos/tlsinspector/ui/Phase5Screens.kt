@@ -157,29 +157,31 @@ fun RemediationCenterScreen(vm: InspectorViewModel) {
             Text("Ekstensi Controlled Patch Engine: klasifikasi SAFE / REVIEW_REQUIRED / BLOCKED & dry-run.", style = MaterialTheme.typography.bodySmall)
         }
         item {
-            OutlinedTextField(
-                value = targetPath,
-                onValueChange = { targetPath = it },
-                label = { Text("Path File Konfigurasi Milik Sendiri") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectableInputScope {
                 OutlinedTextField(
-                    value = configKey,
-                    onValueChange = { configKey = it },
-                    label = { Text("Kunci") },
-                    modifier = Modifier.weight(1f),
+                    value = targetPath,
+                    onValueChange = { targetPath = it },
+                    label = { Text("Path File Konfigurasi Milik Sendiri") },
+                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
-                OutlinedTextField(
-                    value = configVal,
-                    onValueChange = { configVal = it },
-                    label = { Text("Nilai") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true
-                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = configKey,
+                        onValueChange = { configKey = it },
+                        label = { Text("Kunci") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = configVal,
+                        onValueChange = { configVal = it },
+                        label = { Text("Nilai") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Button(

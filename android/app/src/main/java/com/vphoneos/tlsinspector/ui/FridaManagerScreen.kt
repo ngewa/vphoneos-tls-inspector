@@ -24,18 +24,24 @@ fun FridaManagerScreen(vm: FridaManagerViewModel = viewModel()) {
     if (showStartConfirm) {
         AlertDialog(
             onDismissRequest = { showStartConfirm = false },
-            title = { Text("Konfirmasi Startup Frida Server") },
+            title = { GlobalSelectableContainer { Text("Konfirmasi Startup Frida Server") } },
             text = {
-                Text("Frida Server hanya akan dijalankan pada loopback 127.0.0.1:27042 setelah verifikasi SHA-256 & ELF64 ARM64. Lanjutkan?")
+                GlobalSelectableContainer {
+                    Text("Frida Server hanya akan dijalankan pada loopback 127.0.0.1:27042 setelah verifikasi SHA-256 & ELF64 ARM64. Lanjutkan?")
+                }
             },
             confirmButton = {
-                Button(onClick = {
-                    showStartConfirm = false
-                    vm.startServer()
-                }) { Text("Ya, Jalankan") }
+                GlobalSelectableContainer {
+                    Button(onClick = {
+                        showStartConfirm = false
+                        vm.startServer()
+                    }) { Text("Ya, Jalankan") }
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showStartConfirm = false }) { Text("Batal") }
+                GlobalSelectableContainer {
+                    TextButton(onClick = { showStartConfirm = false }) { Text("Batal") }
+                }
             }
         )
     }
@@ -68,13 +74,15 @@ fun FridaManagerScreen(vm: FridaManagerViewModel = viewModel()) {
             Switch(checked = vm.userConfirmedAction, onCheckedChange = { vm.updateUserConfirmedAction(it) })
         }
 
-        OutlinedTextField(
-            value = vm.installDir,
-            onValueChange = { vm.updateInstallDir(it) },
-            label = { Text("Direktori Instalasi VPhoneOS") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
+        SelectableInputScope {
+            OutlinedTextField(
+                value = vm.installDir,
+                onValueChange = { vm.updateInstallDir(it) },
+                label = { Text("Direktori Instalasi VPhoneOS") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.checkEnvironment() }, enabled = !vm.isBusy) { Text("Cek Env") }

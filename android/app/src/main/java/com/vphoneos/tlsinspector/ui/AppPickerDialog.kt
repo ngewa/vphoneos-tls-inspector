@@ -213,12 +213,13 @@ fun AppPickerDialog(
                 .fillMaxWidth(0.94f)
                 .heightIn(max = 620.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            GlobalSelectableContainer {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 // Judul Dialog
                 Text(
                     text = "Pilih Aplikasi Target",
@@ -267,30 +268,32 @@ fun AppPickerDialog(
                 }
 
                 // Search Bar
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Cari nama / package", color = PickerTextSecondary) },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = PickerCyan)
-                    },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Bersihkan", tint = PickerTextSecondary)
+                SelectableInputScope {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("Cari nama / package", color = PickerTextSecondary) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = PickerCyan)
+                        },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Bersihkan", tint = PickerTextSecondary)
+                                }
                             }
-                        }
-                    },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = PickerTextPrimary,
-                        unfocusedTextColor = PickerTextPrimary,
-                        focusedBorderColor = PickerCyan,
-                        unfocusedBorderColor = PickerDivider,
-                        cursorColor = PickerCyan
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = PickerTextPrimary,
+                            unfocusedTextColor = PickerTextPrimary,
+                            focusedBorderColor = PickerCyan,
+                            unfocusedBorderColor = PickerDivider,
+                            cursorColor = PickerCyan
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 // Area Daftar Aplikasi (Scrollable, tombol bawah tetap terlihat)
                 Box(
@@ -354,6 +357,7 @@ fun AppPickerDialog(
                         Text("Tutup", fontWeight = FontWeight.SemiBold)
                     }
                 }
+            }
             }
         }
     }

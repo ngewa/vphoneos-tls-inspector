@@ -57,9 +57,9 @@ fun NetProcessesScreen(vm: InspectorViewModel) {
     confirmKillTarget?.let { (target, forceKill) ->
         AlertDialog(
             onDismissRequest = { confirmKillTarget = null },
-            title = { Text(if (forceKill) "Konfirmasi Force Kill (SIGKILL)" else "Konfirmasi Kill Proses (SIGTERM)") },
+            title = { GlobalSelectableContainer { Text(if (forceKill) "Konfirmasi Force Kill (SIGKILL)" else "Konfirmasi Kill Proses (SIGTERM)") } },
             text = {
-                SelectionContainer {
+                GlobalSelectableContainer {
                     Text(
                         "Hentikan proses berikut?\n\n" +
                             "Nama: ${target.processName}\n" +
@@ -70,18 +70,22 @@ fun NetProcessesScreen(vm: InspectorViewModel) {
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        confirmKillTarget = null
-                        vm.killNetProcess(target.pid, target.processName, forceKill, useRoot)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text(if (forceKill) "Force Kill" else "Kill Proses")
+                GlobalSelectableContainer {
+                    Button(
+                        onClick = {
+                            confirmKillTarget = null
+                            vm.killNetProcess(target.pid, target.processName, forceKill, useRoot)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text(if (forceKill) "Force Kill" else "Kill Proses")
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmKillTarget = null }) { Text("Batal") }
+                GlobalSelectableContainer {
+                    TextButton(onClick = { confirmKillTarget = null }) { Text("Batal") }
+                }
             }
         )
     }
@@ -134,21 +138,23 @@ fun NetProcessesScreen(vm: InspectorViewModel) {
             }
         }
         item {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text("Cari PID, nama, IP, atau port (mis. 27042, 443)") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Bersihkan")
+            SelectableInputScope {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Cari PID, nama, IP, atau port (mis. 27042, 443)") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Bersihkan")
+                            }
                         }
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

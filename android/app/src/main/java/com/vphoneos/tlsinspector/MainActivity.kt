@@ -117,40 +117,46 @@ fun InspectorApp(vm: InspectorViewModel) {
                 CrashLogger.clearPendingCrashReport(context)
                 pendingCrash = null
             },
-            title = { Text("Crash Terakhir Terdeteksi") },
+            title = { GlobalSelectableContainer { Text("Crash Terakhir Terdeteksi") } },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Log tersimpan di: ${crashPath ?: "/sdcard/logs-vti.md"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.heightIn(max = 260.dp).fillMaxWidth()
-                    ) {
+                GlobalSelectableContainer {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = crashText.take(2500),
-                            fontFamily = FontFamily.Monospace,
+                            "Log tersimpan di: ${crashPath ?: "/sdcard/logs-vti.md"}",
                             style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(8.dp)
+                            color = MaterialTheme.colorScheme.primary
                         )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.heightIn(max = 260.dp).fillMaxWidth()
+                        ) {
+                            Text(
+                                text = crashText.take(2500),
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.verticalScroll(rememberScrollState()).padding(8.dp)
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    copyToClipboard(context, "Crash Log", crashText)
-                }) { Text("Salin") }
+                GlobalSelectableContainer {
+                    Button(onClick = {
+                        copyToClipboard(context, "Crash Log", crashText)
+                    }) { Text("Salin") }
+                }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { shareText(context, "VTI Crash Log", crashText) }) { Text("Bagikan") }
+                GlobalSelectableContainer {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { shareText(context, "VTI Crash Log", crashText) }) { Text("Bagikan") }
                     TextButton(onClick = {
                         CrashLogger.clearPendingCrashReport(context)
                         pendingCrash = null
                     }) { Text("Tutup") }
+                    }
                 }
             }
         )
@@ -172,7 +178,8 @@ fun InspectorApp(vm: InspectorViewModel) {
         drawerState = drawerState,
         gesturesEnabled = true,
         drawerContent = {
-            VtiNavigationDrawerContent(
+            GlobalSelectableContainer {
+                VtiNavigationDrawerContent(
                 currentTab = currentTab,
                 expandedGroups = expandedGroups,
                 appVersionName = vm.appVersionName,
@@ -191,11 +198,13 @@ fun InspectorApp(vm: InspectorViewModel) {
                     scope.launch { drawerState.close() }
                 }
             )
+            }
         }
     ) {
         Scaffold(
             topBar = {
-                TopAppBar(
+                GlobalSelectableContainer {
+                    TopAppBar(
                     navigationIcon = {
                         IconButton(onClick = {
                             scope.launch {
@@ -237,6 +246,7 @@ fun InspectorApp(vm: InspectorViewModel) {
                         titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 )
+                }
             }
         ) { innerPadding ->
             Column(
@@ -247,11 +257,15 @@ fun InspectorApp(vm: InspectorViewModel) {
             ) {
                 val availUpd = vm.availableUpdate
                 if (availUpd != null && !vm.updateBannerDismissed) {
-                    UpdateNotificationBanner(vm = vm, update = availUpd)
+                    GlobalSelectableContainer {
+                        UpdateNotificationBanner(vm = vm, update = availUpd)
+                    }
                     Spacer(Modifier.height(10.dp))
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    when (currentTab) {
+                    key(currentTab) {
+                        GlobalSelectableContainer(modifier = Modifier.fillMaxSize()) {
+                            when (currentTab) {
                         ScreenTab.Dashboard -> DashboardScreen(vm)
                         ScreenTab.Environment -> EnvironmentScreen(vm)
                         ScreenTab.Scan -> ScanScreen(vm)
@@ -304,6 +318,8 @@ fun InspectorApp(vm: InspectorViewModel) {
                         ScreenTab.RootCause -> RootCauseAnalysisScreen(vm)
                         ScreenTab.Remediation -> RemediationCenterScreen(vm)
                         ScreenTab.BeforeAfter -> BeforeAfterComparisonScreen(vm)
+                            }
+                        }
                     }
                 }
             }
@@ -881,13 +897,15 @@ fun SettingsScreen(vm: InspectorViewModel) {
             }
             Switch(checked = vm.elevatedMode, onCheckedChange = { vm.setElevatedModeEnabled(it) })
         }
-        OutlinedTextField(
-            value = vm.targetPackageFilter,
-            onValueChange = { vm.updateTargetPackageFilter(it) },
-            label = { Text("Filter Paket Target (opsional)") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
+        SelectableInputScope {
+            OutlinedTextField(
+                value = vm.targetPackageFilter,
+                onValueChange = { vm.updateTargetPackageFilter(it) },
+                label = { Text("Filter Paket Target (opsional)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { showAppPicker = true }) {
                 Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(18.dp))

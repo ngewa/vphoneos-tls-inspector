@@ -69,13 +69,15 @@ fun FridaRuntimeScreen(
             )
         }
         item {
-            OutlinedTextField(
-                value = vm.endpoint,
-                onValueChange = { vm.updateEndpoint(it) },
-                label = { Text("Endpoint Loopback Frida Server") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            SelectableInputScope {
+                OutlinedTextField(
+                    value = vm.endpoint,
+                    onValueChange = { vm.updateEndpoint(it) },
+                    label = { Text("Endpoint Loopback Frida Server") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { vm.autoFridaPsU() }, enabled = !vm.isBusy) { Text("Auto frida-ps -U") }
@@ -93,13 +95,15 @@ fun FridaRuntimeScreen(
                 FilterChip(selected = activeSubTab == 2, onClick = { activeSubTab = 2 }, label = { Text("Events (${filteredEvents.size})") })
             }
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = vm.searchQuery,
-                onValueChange = { vm.updateSearchQuery(it) },
-                label = { Text("Cari Package / PID (mis. com.worldance.drama)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            SelectableInputScope {
+                OutlinedTextField(
+                    value = vm.searchQuery,
+                    onValueChange = { vm.updateSearchQuery(it) },
+                    label = { Text("Cari Package / PID (mis. com.worldance.drama)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
         if (activeSubTab == 0) {
             if (filteredProcs.isEmpty()) {
@@ -187,10 +191,12 @@ fun FridaRuntimeScreen(
             HorizontalDivider()
             Text("Filter Stream & Evidence (Module / Event / PID)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = vm.moduleFilter, onValueChange = { vm.updateModuleFilter(it) }, label = { Text("Modul") }, modifier = Modifier.weight(1f), singleLine = true)
-                OutlinedTextField(value = vm.eventTypeFilter, onValueChange = { vm.updateEventTypeFilter(it) }, label = { Text("Tipe") }, modifier = Modifier.weight(1f), singleLine = true)
-                OutlinedTextField(value = vm.pidFilter, onValueChange = { vm.updatePidFilter(it) }, label = { Text("PID") }, modifier = Modifier.weight(0.7f), singleLine = true)
+            SelectableInputScope {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = vm.moduleFilter, onValueChange = { vm.updateModuleFilter(it) }, label = { Text("Modul") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = vm.eventTypeFilter, onValueChange = { vm.updateEventTypeFilter(it) }, label = { Text("Tipe") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = vm.pidFilter, onValueChange = { vm.updatePidFilter(it) }, label = { Text("PID") }, modifier = Modifier.weight(0.7f), singleLine = true)
+                }
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

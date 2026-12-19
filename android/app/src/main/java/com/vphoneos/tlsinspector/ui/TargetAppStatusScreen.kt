@@ -52,13 +52,15 @@ fun TargetAppStatusScreen(vm: InspectorViewModel) {
             Text("Memeriksa apakah aplikasi/APK target sedang berjalan beserta PID, UID, dan cmdline.", style = MaterialTheme.typography.bodySmall)
         }
         item {
-            OutlinedTextField(
-                value = pkgInput,
-                onValueChange = { pkgInput = it },
-                label = { Text("Package Name Target (mis. com.worldance.drama)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            SelectableInputScope {
+                OutlinedTextField(
+                    value = pkgInput,
+                    onValueChange = { pkgInput = it },
+                    label = { Text("Package Name Target (mis. com.worldance.drama)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -107,20 +107,22 @@ fun PatchAuthorizationScreen(vm: InspectorViewModel) {
                 onCheckedChange = { vm.updatePatchAuthorization(confirmed = it) }
             )
         }
-        OutlinedTextField(
-            value = vm.patchConfirmedBy,
-            onValueChange = { vm.updatePatchAuthorization(confirmedBy = it) },
-            label = { Text("Dikonfirmasi Oleh") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        OutlinedTextField(
-            value = vm.patchAuthorizedScope,
-            onValueChange = { vm.updatePatchAuthorization(scope = it) },
-            label = { Text("Scope Otorisasi") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
+        SelectableInputScope {
+            OutlinedTextField(
+                value = vm.patchConfirmedBy,
+                onValueChange = { vm.updatePatchAuthorization(confirmedBy = it) },
+                label = { Text("Dikonfirmasi Oleh") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = vm.patchAuthorizedScope,
+                onValueChange = { vm.updatePatchAuthorization(scope = it) },
+                label = { Text("Scope Otorisasi") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = vm.patchOwnership == "USER_OWNED_CONFIG",
@@ -147,13 +149,15 @@ fun PatchPlanPreviewScreen(vm: InspectorViewModel) {
             "Generate PatchPlan bersifat non-destruktif dan tidak mengubah berkas target.",
             style = MaterialTheme.typography.bodySmall
         )
-        OutlinedTextField(
-            value = vm.patchTargetPath,
-            onValueChange = { vm.updatePatchInputs(targetPath = it) },
-            label = { Text("Path Target (Konfigurasi / Fixture)") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
+        SelectableInputScope {
+            OutlinedTextField(
+                value = vm.patchTargetPath,
+                onValueChange = { vm.updatePatchInputs(targetPath = it) },
+                label = { Text("Path Target (Konfigurasi / Fixture)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("SET_CONFIG_KEY", "REPLACE_CONTENT", "APPEND_LINE").forEach { kind ->
                 FilterChip(
@@ -164,35 +168,39 @@ fun PatchPlanPreviewScreen(vm: InspectorViewModel) {
             }
         }
         if (vm.patchKind == "SET_CONFIG_KEY") {
-            OutlinedTextField(
-                value = vm.patchConfigKey,
-                onValueChange = { vm.updatePatchInputs(configKey = it) },
-                label = { Text("Config Key") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-            OutlinedTextField(
-                value = vm.patchConfigValue,
-                onValueChange = { vm.updatePatchInputs(configValue = it) },
-                label = { Text("Config Value") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-        } else {
-            if (vm.patchKind == "REPLACE_CONTENT") {
+            SelectableInputScope {
                 OutlinedTextField(
-                    value = vm.patchPattern,
-                    onValueChange = { vm.updatePatchInputs(pattern = it) },
-                    label = { Text("Pattern Target") },
+                    value = vm.patchConfigKey,
+                    onValueChange = { vm.updatePatchInputs(configKey = it) },
+                    label = { Text("Config Key") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = vm.patchConfigValue,
+                    onValueChange = { vm.updatePatchInputs(configValue = it) },
+                    label = { Text("Config Value") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+            }
+        } else {
+            SelectableInputScope {
+                if (vm.patchKind == "REPLACE_CONTENT") {
+                    OutlinedTextField(
+                        value = vm.patchPattern,
+                        onValueChange = { vm.updatePatchInputs(pattern = it) },
+                        label = { Text("Pattern Target") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = vm.patchReplacement,
+                    onValueChange = { vm.updatePatchInputs(replacement = it) },
+                    label = { Text("Replacement / Line") },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            OutlinedTextField(
-                value = vm.patchReplacement,
-                onValueChange = { vm.updatePatchInputs(replacement = it) },
-                label = { Text("Replacement / Line") },
-                modifier = Modifier.fillMaxWidth()
-            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.generatePatchPlan() }, enabled = !vm.isPhase3Busy) {
@@ -258,18 +266,24 @@ fun PatchExecutionScreen(vm: InspectorViewModel) {
     if (showConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showConfirmDialog = false },
-            title = { Text("Konfirmasi Eksekusi Patch") },
+            title = { GlobalSelectableContainer { Text("Konfirmasi Eksekusi Patch") } },
             text = {
-                Text("Operasi ini akan membuat backup SHA-256 lalu menulis perubahan secara atomik ke target yang diotorisasi. Lanjutkan?")
+                GlobalSelectableContainer {
+                    Text("Operasi ini akan membuat backup SHA-256 lalu menulis perubahan secara atomik ke target yang diotorisasi. Lanjutkan?")
+                }
             },
             confirmButton = {
-                Button(onClick = {
-                    showConfirmDialog = false
-                    vm.executePatchPlan()
-                }) { Text("Ya, Terapkan") }
+                GlobalSelectableContainer {
+                    Button(onClick = {
+                        showConfirmDialog = false
+                        vm.executePatchPlan()
+                    }) { Text("Ya, Terapkan") }
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmDialog = false }) { Text("Batal") }
+                GlobalSelectableContainer {
+                    TextButton(onClick = { showConfirmDialog = false }) { Text("Batal") }
+                }
             }
         )
     }
