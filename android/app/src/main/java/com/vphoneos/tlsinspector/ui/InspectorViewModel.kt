@@ -479,6 +479,10 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
                 val info = withContext(Dispatchers.IO) {
                     AppUpdater.checkForUpdate(appVersionName)
                 }
+                if (availableUpdate?.version != info?.version) {
+                    downloadedApkFile = null
+                    updateProgress = 0f
+                }
                 availableUpdate = info
                 if (info != null) {
                     updateBannerDismissed = false

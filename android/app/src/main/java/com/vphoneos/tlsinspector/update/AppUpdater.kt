@@ -53,8 +53,18 @@ object AppUpdater {
     }
 
     fun checkForUpdate(currentVersion: String): AppUpdateInfo? {
+        val candidates = runCatching { fetchLatestCandidates(limit = 10) }.getOrNull()
+        val bestFromList = candidates
+            ?.filter { compareSemVer(it.version, currentVersion) > 0 }
+            ?.maxWithOrNull { a, b -> compareSemVer(a.version, b.version) }
+        if (bestFromList != null) {
+            return bestFromList
+        }
+
         val conn = (URL(RELEASES_API_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            useCaches = false
+            setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "vphoneos-tls-inspector")
             connectTimeout = 10000
@@ -73,9 +83,36 @@ object AppUpdater {
         return info
     }
 
+    private fun fetchLatestCandidates(limit: Int = 10): List<AppUpdateInfo> {
+        val conn = (URL("$RELEASES_LIST_API_URL?per_page=$limit").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            useCaches = false
+            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "vphoneos-tls-inspector")
+            connectTimeout = 10000
+            readTimeout = 15000
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            throw IllegalStateException("GitHub API mengembalikan HTTP $code")
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val arr = JSONArray(body)
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optBoolean("draft", false) || obj.optBoolean("prerelease", false)) continue
+                parseReleaseJson(obj)?.let { add(it) }
+            }
+        }
+    }
+
     fun fetchReleaseHistory(limit: Int = 15): List<AppUpdateInfo> {
         val conn = (URL("$RELEASES_LIST_API_URL?per_page=$limit").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            useCaches = false
+            setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "vphoneos-tls-inspector")
             connectTimeout = 10000
