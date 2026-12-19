@@ -11,8 +11,8 @@ pub use agent::{
 };
 pub use client::{
     check_version_compatibility, validate_loopback_endpoint, validate_target_pid_and_package,
-    FridaAttachSession, FridaClientConfig, FridaDbusClient, FridaRemoteProcess, FridaServerInfo,
-    DEFAULT_FRIDA_LOOPBACK,
+    FridaAttachSession, FridaClientConfig, FridaDbusClient, FridaRemoteApplication,
+    FridaRemoteProcess, FridaServerInfo, DEFAULT_FRIDA_LOOPBACK,
 };
 pub use evidence::{
     build_diagnostic_report_v4, render_diagnostic_report_v4_markdown, DiagnosticReportV4,

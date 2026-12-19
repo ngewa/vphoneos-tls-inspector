@@ -11,10 +11,11 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::error::VtiError;
+use crate::frida_client::agent::{parse_agent_event_json, AgentRuntimeEvent};
 use crate::frida_client::dbus_wire::{
     align_up, decode_body_u32, encode_dbus_message, extract_dbus_strings, perform_sasl_handshake,
     read_dbus_message, write_dbus_string, DbusMessage, DBUS_MSG_ERROR, DBUS_MSG_METHOD_CALL,
-    DBUS_MSG_METHOD_RETURN,
+    DBUS_MSG_METHOD_RETURN, DBUS_MSG_SIGNAL,
 };
 use crate::sys::CancelToken;
 
@@ -57,6 +58,14 @@ pub struct FridaRemoteProcess {
     pub pid: u32,
     pub name: String,
     pub abi: Option<String>,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FridaRemoteApplication {
+    pub identifier: String,
+    pub name: String,
+    pub pid: u32,
     pub state: String,
 }
 
@@ -425,6 +434,145 @@ impl FridaDbusClient {
         session.active = false;
         session.script_id = None;
         res.map(|_| ())
+    }
+
+    /// Mengenumerasi aplikasi terpasang & berjalan (`HostSession.EnumerateApplications`, setara `frida-ps -Uai`).
+    pub fn enumerate_applications(&mut self, cancel: &CancelToken) -> Result<Vec<FridaRemoteApplication>, VtiError> {
+        let body = 0u32.to_le_bytes().to_vec(); // empty a{sv}
+        let reply = self.call_method(
+            "/re/frida/HostSession",
+            &self.host_interface.clone(),
+            "EnumerateApplications",
+            None,
+            "a{sv}",
+            body,
+            cancel,
+        )?;
+
+        let strings = extract_dbus_strings(&reply.body);
+        let mut apps = Vec::new();
+        let mut i = 0usize;
+        while i + 1 < strings.len() {
+            let ident = &strings[i];
+            let name = &strings[i + 1];
+            if ident.contains('.') && !ident.starts_with('/') && !name.is_empty() {
+                apps.push(FridaRemoteApplication {
+                    identifier: ident.clone(),
+                    name: name.clone(),
+                    pid: 0,
+                    state: "INSTALLED".to_string(),
+                });
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        Ok(apps)
+    }
+
+    /// Mendapatkan aplikasi yang sedang di foreground (`HostSession.GetFrontmostApplication`).
+    pub fn get_frontmost_application(&mut self, cancel: &CancelToken) -> Result<Option<FridaRemoteApplication>, VtiError> {
+        let body = 0u32.to_le_bytes().to_vec();
+        let reply = self.call_method(
+            "/re/frida/HostSession",
+            &self.host_interface.clone(),
+            "GetFrontmostApplication",
+            None,
+            "a{sv}",
+            body,
+            cancel,
+        )?;
+        let strings = extract_dbus_strings(&reply.body);
+        if strings.len() >= 2 {
+            Ok(Some(FridaRemoteApplication {
+                identifier: strings[0].clone(),
+                name: strings[1].clone(),
+                pid: decode_body_u32(&reply.body).unwrap_or(0),
+                state: "FRONTMOST".to_string(),
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Menjalankan aplikasi target dalam kondisi suspended (`HostSession.Spawn`, setara `frida -U -f <pkg>`).
+    pub fn spawn_process(&mut self, package_name: &str, cancel: &CancelToken) -> Result<u32, VtiError> {
+        let pkg = package_name.trim();
+        if pkg.is_empty() {
+            return Err(VtiError::InvalidInput("Package name wajib diisi untuk Spawn".to_string()));
+        }
+        let mut body = Vec::new();
+        write_dbus_string(&mut body, pkg);
+        let pad = align_up(body.len(), 4) - body.len();
+        body.resize(body.len() + pad, 0);
+        body.extend_from_slice(&0u32.to_le_bytes()); // empty a{sv} options
+        let reply = self.call_method(
+            "/re/frida/HostSession",
+            &self.host_interface.clone(),
+            "Spawn",
+            None,
+            "sa{sv}",
+            body,
+            cancel,
+        )?;
+        decode_body_u32(&reply.body)
+            .ok_or_else(|| VtiError::Parse("Spawn tidak mengembalikan PID".to_string()))
+    }
+
+    /// Melanjutkan proses yang di-spawn (`HostSession.Resume`).
+    pub fn resume_process(&mut self, pid: u32, cancel: &CancelToken) -> Result<(), VtiError> {
+        let body = pid.to_le_bytes().to_vec();
+        self.call_method(
+            "/re/frida/HostSession",
+            &self.host_interface.clone(),
+            "Resume",
+            None,
+            "u",
+            body,
+            cancel,
+        )
+        .map(|_| ())
+    }
+
+    /// Menghentikan proses melalui Frida Server (`HostSession.Kill`, setara `frida-kill -U <pid>`).
+    pub fn kill_process(&mut self, pid: u32, cancel: &CancelToken) -> Result<(), VtiError> {
+        if pid <= 1 {
+            return Err(VtiError::PolicyViolation("PID <= 1 dilindungi dan tidak boleh di-kill".to_string()));
+        }
+        let body = pid.to_le_bytes().to_vec();
+        self.call_method(
+            "/re/frida/HostSession",
+            &self.host_interface.clone(),
+            "Kill",
+            None,
+            "u",
+            body,
+            cancel,
+        )
+        .map(|_| ())
+    }
+
+    /// Membaca event `MessageFromScript` dari agent secara non-blocking / timeout singkat.
+    pub fn poll_agent_events(&mut self, max_reads: usize) -> Vec<AgentRuntimeEvent> {
+        let prev_timeout = self.stream.read_timeout().ok().flatten();
+        let _ = self.stream.set_read_timeout(Some(Duration::from_millis(120)));
+        let mut events = Vec::new();
+        for _ in 0..max_reads {
+            let Ok(msg) = read_dbus_message(&mut self.stream) else {
+                break;
+            };
+            if msg.msg_type == DBUS_MSG_SIGNAL {
+                for s in extract_dbus_strings(&msg.body) {
+                    if s.contains("\"vti_event\"") {
+                        if let Ok(ev) = parse_agent_event_json(&s) {
+                            events.push(ev);
+                        }
+                    }
+                }
+            }
+        }
+        let _ = self.stream.set_read_timeout(prev_timeout);
+        events
     }
 }
 

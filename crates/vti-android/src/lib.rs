@@ -1253,3 +1253,179 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativePars
     };
     to_jstring(&mut env, &out)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeFridaClientEnumerateApplications(
+    mut env: JNIEnv,
+    _class: JClass,
+    endpoint: JString,
+) -> jstring {
+    let ep = jstr_to_string(&mut env, &endpoint);
+    let cancel = CancelToken::new();
+    let out = if let Ok(mut guard) = frida_runtime_slot().lock() {
+        if guard.client.is_none() {
+            let cfg = FridaClientConfig {
+                endpoint: if ep.trim().is_empty() {
+                    vti_core::frida_client::DEFAULT_FRIDA_LOOPBACK.to_string()
+                } else {
+                    ep.trim().to_string()
+                },
+                ..FridaClientConfig::default()
+            };
+            match FridaDbusClient::connect(&cfg, &cancel) {
+                Ok(c) => guard.client = Some(c),
+                Err(e) => return to_jstring(&mut env, &error_json(e.code(), &e.to_string())),
+            }
+        }
+        match guard.client.as_mut().unwrap().enumerate_applications(&cancel) {
+            Ok(list) => serde_json::to_string_pretty(&list)
+                .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+            Err(e) => error_json(e.code(), &e.to_string()),
+        }
+    } else {
+        error_json("LOCK_ERROR", "Gagal mengunci state Frida runtime")
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeFridaClientGetFrontmost(
+    mut env: JNIEnv,
+    _class: JClass,
+    endpoint: JString,
+) -> jstring {
+    let ep = jstr_to_string(&mut env, &endpoint);
+    let cancel = CancelToken::new();
+    let out = if let Ok(mut guard) = frida_runtime_slot().lock() {
+        if guard.client.is_none() {
+            let cfg = FridaClientConfig {
+                endpoint: if ep.trim().is_empty() {
+                    vti_core::frida_client::DEFAULT_FRIDA_LOOPBACK.to_string()
+                } else {
+                    ep.trim().to_string()
+                },
+                ..FridaClientConfig::default()
+            };
+            match FridaDbusClient::connect(&cfg, &cancel) {
+                Ok(c) => guard.client = Some(c),
+                Err(e) => return to_jstring(&mut env, &error_json(e.code(), &e.to_string())),
+            }
+        }
+        match guard.client.as_mut().unwrap().get_frontmost_application(&cancel) {
+            Ok(app) => serde_json::to_string_pretty(&app)
+                .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+            Err(e) => error_json(e.code(), &e.to_string()),
+        }
+    } else {
+        error_json("LOCK_ERROR", "Gagal mengunci state Frida runtime")
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeFridaClientSpawnAndAttach(
+    mut env: JNIEnv,
+    _class: JClass,
+    endpoint: JString,
+    package_name: JString,
+) -> jstring {
+    let ep = jstr_to_string(&mut env, &endpoint);
+    let pkg = jstr_to_string(&mut env, &package_name);
+    let cancel = CancelToken::new();
+
+    let out = if let Ok(mut guard) = frida_runtime_slot().lock() {
+        if guard.client.is_none() {
+            let cfg = FridaClientConfig {
+                endpoint: if ep.trim().is_empty() {
+                    vti_core::frida_client::DEFAULT_FRIDA_LOOPBACK.to_string()
+                } else {
+                    ep.trim().to_string()
+                },
+                ..FridaClientConfig::default()
+            };
+            match FridaDbusClient::connect(&cfg, &cancel) {
+                Ok(c) => guard.client = Some(c),
+                Err(e) => return to_jstring(&mut env, &error_json(e.code(), &e.to_string())),
+            }
+        }
+        let client = guard.client.as_mut().unwrap();
+        match client.spawn_process(&pkg, &cancel) {
+            Ok(pid) => match client.attach_process(pid, &pkg, &cancel) {
+                Ok(mut session) => {
+                    let _ = client.load_readonly_script(&mut session, READONLY_DIAGNOSTIC_AGENT_JS, &cancel);
+                    let _ = client.resume_process(pid, &cancel);
+                    let json = serde_json::to_string_pretty(&session)
+                        .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()));
+                    guard.session = Some(session);
+                    json
+                }
+                Err(e) => error_json(e.code(), &e.to_string()),
+            },
+            Err(e) => error_json(e.code(), &e.to_string()),
+        }
+    } else {
+        error_json("LOCK_ERROR", "Gagal mengunci state Frida runtime")
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeFridaClientKill(
+    mut env: JNIEnv,
+    _class: JClass,
+    endpoint: JString,
+    pid: jni::sys::jint,
+) -> jstring {
+    let ep = jstr_to_string(&mut env, &endpoint);
+    let cancel = CancelToken::new();
+    let out = if let Ok(mut guard) = frida_runtime_slot().lock() {
+        if guard.client.is_none() {
+            let cfg = FridaClientConfig {
+                endpoint: if ep.trim().is_empty() {
+                    vti_core::frida_client::DEFAULT_FRIDA_LOOPBACK.to_string()
+                } else {
+                    ep.trim().to_string()
+                },
+                ..FridaClientConfig::default()
+            };
+            match FridaDbusClient::connect(&cfg, &cancel) {
+                Ok(c) => guard.client = Some(c),
+                Err(e) => return to_jstring(&mut env, &error_json(e.code(), &e.to_string())),
+            }
+        }
+        match guard.client.as_mut().unwrap().kill_process(pid.max(0) as u32, &cancel) {
+            Ok(_) => serde_json::json!({"killed": true, "pid": pid}).to_string(),
+            Err(e) => error_json(e.code(), &e.to_string()),
+        }
+    } else {
+        error_json("LOCK_ERROR", "Gagal mengunci state Frida runtime")
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeFridaClientPollEvents(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let out = if let Ok(mut guard) = frida_runtime_slot().lock() {
+        let pkg = guard
+            .session
+            .as_ref()
+            .map(|s| s.package_name.clone())
+            .unwrap_or_else(|| "unknown".to_string());
+        let events = guard
+            .client
+            .as_mut()
+            .map(|c| c.poll_agent_events(24))
+            .unwrap_or_default();
+        for ev in &events {
+            guard.pipeline.ingest_agent_event(&pkg, ev);
+        }
+        serde_json::to_string_pretty(guard.pipeline.all_records())
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()))
+    } else {
+        error_json("LOCK_ERROR", "Gagal mengunci state Frida runtime")
+    };
+    to_jstring(&mut env, &out)
+}

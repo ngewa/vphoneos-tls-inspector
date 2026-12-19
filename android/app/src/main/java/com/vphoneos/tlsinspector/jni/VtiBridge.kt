@@ -110,4 +110,11 @@ object VtiBridge {
         userConfirmed: Boolean
     ): String
     external fun nativeCheckTargetAppRunning(packageName: String, useRoot: Boolean): String
+
+    // Frida-ps -U / -Uai / Spawn / Kill / Live Event Polling
+    external fun nativeFridaClientEnumerateApplications(endpoint: String): String
+    external fun nativeFridaClientGetFrontmost(endpoint: String): String
+    external fun nativeFridaClientSpawnAndAttach(endpoint: String, packageName: String): String
+    external fun nativeFridaClientKill(endpoint: String, pid: Int): String
+    external fun nativeFridaClientPollEvents(): String
 }
