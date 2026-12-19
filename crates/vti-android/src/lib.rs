@@ -11,8 +11,8 @@ use vti_core::engine::{report_to_json, report_to_markdown, run_audit, TOOL_NAME,
 use vti_core::frida::{
     collect_frida_diagnostics, discover_latest_frida_release, download_and_prepare_official_frida,
     download_frida_artifact, get_frida_status, install_frida_binary, parse_github_release_json,
-    prepare_downloaded_frida_artifact, read_frida_logs, restart_frida_server, start_frida_server,
-    stop_frida_server, FridaPaths, FRIDA_INSTALL_DIR,
+    parse_optional_devkit_json, prepare_downloaded_frida_artifact, read_frida_logs,
+    restart_frida_server, start_frida_server, stop_frida_server, FridaPaths, FRIDA_INSTALL_DIR,
 };
 use vti_core::frida_client::{
     build_diagnostic_report_v4, render_diagnostic_report_v4_markdown,
@@ -1234,5 +1234,22 @@ pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_VtiBridge_nativeCheckT
     let st = net_processes::check_target_package_running(Path::new("/proc"), &pkg, use_root != 0);
     let out = serde_json::to_string_pretty(&st)
         .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string()));
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_vphoneos_tlsinspector_jni_FridaBridge_nativeParseOptionalDevkitJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    json_str: JString,
+    devkit_kind: JString,
+) -> jstring {
+    let raw = jstr_to_string(&mut env, &json_str);
+    let kind = jstr_to_string(&mut env, &devkit_kind);
+    let out = match parse_optional_devkit_json(&raw, &kind, "arm64") {
+        Ok(meta) => serde_json::to_string_pretty(&meta)
+            .unwrap_or_else(|e| error_json("PARSE_ERROR", &e.to_string())),
+        Err(e) => error_json(e.code(), &e.to_string()),
+    };
     to_jstring(&mut env, &out)
 }

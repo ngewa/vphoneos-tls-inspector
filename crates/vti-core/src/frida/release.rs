@@ -8,10 +8,12 @@ use crate::frida::models::{FridaReleaseAsset, FridaReleaseMetadata};
 pub const FRIDA_RELEASES_API_URL: &str =
     "https://api.github.com/repos/frida/frida/releases/latest";
 
-/// Mem-parsing JSON rilis GitHub dan memilih aset `frida-server-*-android-<target_arch>*`.
-pub fn parse_github_release_json(
+/// Mem-parsing JSON rilis GitHub dan memilih aset berdasarkan prefix & arsitektur.
+pub fn parse_github_release_asset(
     json_str: &str,
+    asset_prefix: &str,
     target_arch: &str,
+    require_tar_xz: bool,
 ) -> Result<FridaReleaseMetadata, VtiError> {
     let val: serde_json::Value = serde_json::from_str(json_str)
         .map_err(|e| VtiError::Parse(format!("JSON rilis Frida tidak valid: {}", e)))?;
@@ -37,10 +39,12 @@ pub fn parse_github_release_json(
 
     for asset in assets {
         let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        if name.starts_with("frida-server-")
-            && name.contains(&arch_needle)
-            && (name.ends_with(".xz") || !name.contains('.'))
-        {
+        let ext_ok = if require_tar_xz {
+            name.ends_with(".tar.xz")
+        } else {
+            name.ends_with(".xz") || !name.contains('.')
+        };
+        if name.starts_with(asset_prefix) && name.contains(&arch_needle) && ext_ok {
             let download_url = asset
                 .get("browser_download_url")
                 .and_then(|v| v.as_str())
@@ -69,8 +73,8 @@ pub fn parse_github_release_json(
 
     let asset = selected.ok_or_else(|| {
         VtiError::NotFound(format!(
-            "Aset frida-server untuk android-{} tidak ditemukan pada rilis {}",
-            target_arch, tag_name
+            "Aset {} untuk android-{} tidak ditemukan pada rilis {}",
+            asset_prefix, target_arch, tag_name
         ))
     })?;
 
@@ -79,6 +83,33 @@ pub fn parse_github_release_json(
         published_at,
         asset,
     })
+}
+
+/// Mem-parsing JSON rilis GitHub dan memilih aset `frida-server-*-android-<target_arch>*`.
+pub fn parse_github_release_json(
+    json_str: &str,
+    target_arch: &str,
+) -> Result<FridaReleaseMetadata, VtiError> {
+    parse_github_release_asset(json_str, "frida-server-", target_arch, false)
+}
+
+/// Mem-parsing JSON rilis GitHub untuk devkit opsional (`frida-gum-devkit-` / `frida-gumjs-devkit-`).
+pub fn parse_optional_devkit_json(
+    json_str: &str,
+    devkit_kind: &str,
+    target_arch: &str,
+) -> Result<FridaReleaseMetadata, VtiError> {
+    let prefix = match devkit_kind.trim().to_ascii_lowercase().as_str() {
+        "gum" => "frida-gum-devkit-",
+        "gumjs" => "frida-gumjs-devkit-",
+        other => {
+            return Err(VtiError::InvalidInput(format!(
+                "Jenis devkit tidak dikenal: '{}' (gunakan 'gum' atau 'gumjs')",
+                other
+            )));
+        }
+    };
+    parse_github_release_asset(json_str, prefix, target_arch, true)
 }
 
 /// Mengambil metadata rilis resmi Frida terbaru dari GitHub menggunakan `curl`.

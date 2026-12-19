@@ -24,7 +24,9 @@ pub use lifecycle::{
     stop_frida_server, FridaPaths,
 };
 pub use models::*;
-pub use release::{discover_latest_frida_release, parse_github_release_json};
+pub use release::{
+    discover_latest_frida_release, parse_github_release_json, parse_optional_devkit_json,
+};
 
 #[cfg(test)]
 mod tests {

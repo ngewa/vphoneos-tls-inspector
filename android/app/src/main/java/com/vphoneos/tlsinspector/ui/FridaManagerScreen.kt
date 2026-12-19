@@ -86,6 +86,19 @@ fun FridaManagerScreen(vm: FridaManagerViewModel = viewModel()) {
             OutlinedButton(onClick = { vm.stopServer() }, enabled = !vm.isBusy) { Text("Stop") }
             OutlinedButton(onClick = { vm.refreshStatusAndLogs() }, enabled = !vm.isBusy) { Text("Status/Log") }
         }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Unduhan Opsional Devkit ARM64 (Tidak Wajib)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("Hanya untuk kebutuhan lanjutan/eksternal; tidak wajib untuk menjalankan VTI maupun Frida Runtime.", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.downloadOptionalDevkit("gum") }, enabled = !vm.isBusy) { Text("frida-gum-devkit") }
+                    OutlinedButton(onClick = { vm.downloadOptionalDevkit("gumjs") }, enabled = !vm.isBusy) { Text("frida-gumjs-devkit") }
+                }
+                if (vm.devkitMetadataJson != null) {
+                    TextButton(onClick = { vm.clearDevkitCache() }, enabled = !vm.isBusy) { Text("Hapus Cache Devkit") }
+                }
+            }
+        }
 
         vm.lastError?.let { err ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer), modifier = Modifier.fillMaxWidth()) {
@@ -94,6 +107,7 @@ fun FridaManagerScreen(vm: FridaManagerViewModel = viewModel()) {
         }
         vm.envDiagnosticsJson?.let { FridaJsonCard("Diagnostik VPhoneOS", it) }
         vm.releaseMetadataJson?.let { FridaJsonCard("Rilis Resmi Frida (Terverifikasi)", it) }
+        vm.devkitMetadataJson?.let { FridaJsonCard("Devkit Opsional Terunduh (Cache)", it) }
         vm.lifecycleStatusJson?.let { FridaJsonCard("Status Lifecycle Frida", it) }
         vm.logsJson?.let { FridaJsonCard("Log Frida Server", it) }
     }

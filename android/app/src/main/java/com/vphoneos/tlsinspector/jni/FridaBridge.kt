@@ -40,4 +40,5 @@ object FridaBridge {
         destBinPath: String,
         expectedSha256: String
     ): String
+    external fun nativeParseOptionalDevkitJson(jsonStr: String, devkitKind: String): String
 }

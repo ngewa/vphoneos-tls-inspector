@@ -48,6 +48,8 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
         private set
     var logsJson by mutableStateOf<String?>(null)
         private set
+    var devkitMetadataJson by mutableStateOf<String?>(null)
+        private set
 
     fun updateInstallDir(v: String) { installDir = v }
     fun updateCheckRootExplicitly(v: Boolean) {
@@ -248,5 +250,103 @@ class FridaManagerViewModel(application: Application) : AndroidViewModel(applica
         lifecycleStatusJson = FridaBridge.nativeGetStatus(installDir.trim())
         logsJson = FridaBridge.nativeReadLogs(installDir.trim(), 50)
         statusBanner = "Status & log diperbarui"
+    }
+
+    fun downloadOptionalDevkit(devkitKind: String) = runIo("Mengunduh devkit opsional ($devkitKind)...") {
+        val apiUrl = java.net.URL("https://api.github.com/repos/frida/frida/releases/latest")
+        val conn = (apiUrl.openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "vphoneos-tls-inspector")
+            connectTimeout = 15000
+            readTimeout = 30000
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            lastError = "HTTP_ERROR: GitHub API mengembalikan status $code"
+            statusBanner = "Gagal mengambil metadata devkit"
+            return@runIo
+        }
+        val releaseJson = conn.inputStream.bufferedReader().use { it.readText() }
+        val parsedMeta = FridaBridge.nativeParseOptionalDevkitJson(releaseJson, devkitKind)
+        if (handleErrorIfAny(parsedMeta)) return@runIo
+
+        val metaObj = JSONObject(parsedMeta)
+        val tagName = metaObj.optString("tag_name", "")
+        val assetObj = metaObj.optJSONObject("asset")
+        val assetName = assetObj?.optString("name", "") ?: ""
+        val dlUrl = assetObj?.optString("download_url", "") ?: ""
+        val expectedSha = assetObj
+            ?.takeIf { !it.isNull("sha256_expected") }
+            ?.optString("sha256_expected", "")
+            ?.trim()
+            ?: ""
+
+        if (!dlUrl.startsWith("https://github.com/frida/frida/releases/download/")) {
+            lastError = "POLICY_VIOLATION: URL aset devkit bukan rilis resmi GitHub frida/frida"
+            statusBanner = "URL ditolak"
+            return@runIo
+        }
+
+        val devkitDir = java.io.File(getApplication<Application>().cacheDir, "frida-devkits").apply { mkdirs() }
+        val destFile = java.io.File(devkitDir, assetName.ifBlank { "frida-$devkitKind-devkit-android-arm64.tar.xz" })
+        val partFile = java.io.File("${destFile.absolutePath}.part")
+
+        statusBanner = "Mengunduh $assetName..."
+        val dlConn = (java.net.URL(dlUrl).openConnection() as java.net.HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "vphoneos-tls-inspector")
+            connectTimeout = 15000
+            readTimeout = 180000
+        }
+        val dlCode = dlConn.responseCode
+        if (dlCode !in 200..299) {
+            lastError = "HTTP_ERROR: Unduhan devkit gagal (HTTP $dlCode)"
+            statusBanner = "Unduhan gagal"
+            return@runIo
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        dlConn.inputStream.use { input ->
+            partFile.outputStream().use { output ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    output.write(buf, 0, read)
+                    digest.update(buf, 0, read)
+                }
+            }
+        }
+        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+        if (expectedSha.length == 64 && actualSha != expectedSha.lowercase()) {
+            partFile.delete()
+            lastError = "VALIDATION_FAILED: SHA-256 devkit tidak cocok (diharapkan=$expectedSha, aktual=$actualSha)"
+            statusBanner = "Verifikasi SHA-256 gagal"
+            return@runIo
+        }
+        if (destFile.exists()) destFile.delete()
+        if (!partFile.renameTo(destFile)) {
+            partFile.copyTo(destFile, overwrite = true)
+            partFile.delete()
+        }
+        devkitMetadataJson = JSONObject().apply {
+            put("tag_name", tagName)
+            put("devkit_kind", devkitKind)
+            put("asset_name", destFile.name)
+            put("saved_path", destFile.absolutePath)
+            put("size_bytes", destFile.length())
+            put("sha256_actual", actualSha)
+            put("optional", true)
+        }.toString(2)
+        statusBanner = "Devkit opsional $assetName terunduh ke cache"
+    }
+
+    fun clearDevkitCache() = runIo("Membersihkan cache devkit...") {
+        val devkitDir = java.io.File(getApplication<Application>().cacheDir, "frida-devkits")
+        if (devkitDir.exists()) {
+            devkitDir.deleteRecursively()
+        }
+        devkitMetadataJson = null
+        statusBanner = "Cache devkit opsional dibersihkan"
     }
 }
