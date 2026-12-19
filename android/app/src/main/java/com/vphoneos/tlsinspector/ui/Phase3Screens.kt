@@ -2,6 +2,7 @@ package com.vphoneos.tlsinspector.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -23,13 +24,15 @@ private fun Phase3WarningBanner(text: String) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Text(
-            text = text,
-            color = MaterialTheme.colorScheme.onErrorContainer,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(12.dp)
-        )
+        SelectionContainer {
+            Text(
+                text = text,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(12.dp)
+            )
+        }
     }
 }
 
@@ -48,11 +51,13 @@ private fun Phase3CodeCard(title: String, body: String) {
                     Icon(Icons.Default.ContentCopy, contentDescription = "Salin", modifier = Modifier.size(16.dp))
                 }
             }
-            Text(
-                body,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace
-            )
+            SelectionContainer {
+                Text(
+                    body,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
         }
     }
 }
@@ -229,9 +234,13 @@ fun BackupManagerScreen(vm: InspectorViewModel) {
                 val bId = b.optString("backup_id")
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(bId, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                        Text("Target: ${b.optString("original_path")}", style = MaterialTheme.typography.bodySmall)
-                        Text("SHA-256: ${b.optString("sha256_original")}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        SelectionContainer {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(bId, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                Text("Target: ${b.optString("original_path")}", style = MaterialTheme.typography.bodySmall)
+                                Text("SHA-256: ${b.optString("sha256_original")}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            }
+                        }
                         OutlinedButton(onClick = { vm.rollbackBackup(bId) }, enabled = !vm.isPhase3Busy) {
                             Text("Rollback dari Backup Ini")
                         }

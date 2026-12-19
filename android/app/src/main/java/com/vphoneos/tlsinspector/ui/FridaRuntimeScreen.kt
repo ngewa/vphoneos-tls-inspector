@@ -3,6 +3,7 @@ package com.vphoneos.tlsinspector.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -116,9 +117,11 @@ fun FridaRuntimeScreen(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(proc.name, fontWeight = FontWeight.Bold)
-                                Text("PID: ${proc.pid} | ABI: ${proc.abi ?: "—"} | ${proc.state}", style = MaterialTheme.typography.bodySmall)
+                            SelectionContainer(modifier = Modifier.weight(1f)) {
+                                Column {
+                                    Text(proc.name, fontWeight = FontWeight.Bold)
+                                    Text("PID: ${proc.pid} | ABI: ${proc.abi ?: "—"} | ${proc.state}", style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (vm.attachedPid == proc.pid) {
@@ -148,9 +151,11 @@ fun FridaRuntimeScreen(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(app.name, fontWeight = FontWeight.Bold)
-                                Text(app.identifier, style = MaterialTheme.typography.bodySmall)
+                            SelectionContainer(modifier = Modifier.weight(1f)) {
+                                Column {
+                                    Text(app.name, fontWeight = FontWeight.Bold)
+                                    Text(app.identifier, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                             Button(onClick = { vm.spawnAndAttach(app.identifier) }, enabled = !vm.isBusy) {
                                 Text("Spawn+Attach")
@@ -203,12 +208,14 @@ fun FridaRuntimeScreen(
         vm.reportV4Markdown?.let { md ->
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = md,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = md,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
                 }
             }
         }
