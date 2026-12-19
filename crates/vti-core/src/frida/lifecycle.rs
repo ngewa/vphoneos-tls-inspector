@@ -211,10 +211,11 @@ pub fn start_frida_server(
                     "Format SHA-256 yang diharapkan tidak valid (harus 64 karakter hex)".to_string(),
                 ));
             }
-            let out = Command::new("su")
-                .args(["-c", &format!("sha256sum '{}'", paths.binary_path.display())])
-                .output()
-                .map_err(|e| VtiError::Io(format!("Gagal verifikasi SHA-256 via su: {}", e)))?;
+            let out = crate::sys::run_su_cmd_with_timeout(
+                &format!("sha256sum '{}'", paths.binary_path.display()),
+                8,
+            )
+            .map_err(|e| VtiError::Io(format!("Gagal verifikasi SHA-256 via su: {}", e)))?;
             if !out.status.success() {
                 return Err(VtiError::Io(format!(
                     "Verifikasi SHA-256 via su gagal (exit={:?})",
@@ -377,10 +378,9 @@ pub fn start_frida_server(
                 paths.stdout_log.display(),
                 paths.stderr_log.display()
             );
-            let status = Command::new("su")
-                .args(["-c", &write_cmd])
-                .status()
-                .map_err(|e| VtiError::Io(format!("Gagal menulis metadata PID via su: {}", e)))?;
+            let status = crate::sys::run_su_cmd_with_timeout(&write_cmd, 5)
+                .map_err(|e| VtiError::Io(format!("Gagal menulis metadata PID via su: {}", e)))?
+                .status;
             if !status.success() {
                 return Err(VtiError::Io("Gagal menulis file PID/identity via su".to_string()));
             }
@@ -421,11 +421,11 @@ pub fn stop_frida_server(
     if still_alive {
         let pid_str = identity.pid.to_string();
         let status = if use_root {
-            Command::new("su")
-                .args(["-c", &format!("kill -TERM {}", pid_str)])
-                .status()
+            crate::sys::run_su_cmd_with_timeout(&format!("kill -TERM {}", pid_str), 5)
+                .map(|o| o.status)
         } else {
             Command::new("kill").args(["-TERM", &pid_str]).status()
+                .map_err(|e| VtiError::Io(e.to_string()))
         }
         .map_err(|e| VtiError::Io(format!("Gagal mengirim SIGTERM ke PID {}: {}", pid_str, e)))?;
 
@@ -439,14 +439,16 @@ pub fn stop_frida_server(
     }
 
     if fs::remove_file(&paths.pid_file).is_err() && use_root {
-        let _ = Command::new("su")
-            .args(["-c", &format!("rm -f '{}'", paths.pid_file.display())])
-            .status();
+        let _ = crate::sys::run_su_cmd_with_timeout(
+            &format!("rm -f '{}'", paths.pid_file.display()),
+            5,
+        );
     }
     if fs::remove_file(&paths.identity_file).is_err() && use_root {
-        let _ = Command::new("su")
-            .args(["-c", &format!("rm -f '{}'", paths.identity_file.display())])
-            .status();
+        let _ = crate::sys::run_su_cmd_with_timeout(
+            &format!("rm -f '{}'", paths.identity_file.display()),
+            5,
+        );
     }
 
     let (stdout_log, stderr_log) = read_frida_logs(paths, 50);

@@ -34,7 +34,7 @@ pub fn check_vphoneos_root_available(explicit_check: bool) -> (bool, String) {
             "Pemeriksaan root dilewati (mode default READ_ONLY / non-elevated)".to_string(),
         );
     }
-    match Command::new("su").args(["-c", "id -u"]).output() {
+    match crate::sys::run_su_cmd_with_timeout("id -u", 5) {
         Ok(out) if out.status.success() => {
             let uid = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if uid == "0" {
@@ -109,10 +109,9 @@ pub fn install_frida_binary(
             dest_bin.display(),
             dest_bin.display()
         );
-        let status = Command::new("su")
-            .args(["-c", &cmd])
-            .status()
-            .map_err(|e| VtiError::Io(format!("Gagal menjalankan su untuk instalasi: {}", e)))?;
+        let status = crate::sys::run_su_cmd_with_timeout(&cmd, 10)
+            .map_err(|e| VtiError::Io(format!("Gagal menjalankan su untuk instalasi: {}", e)))?
+            .status;
         if !status.success() {
             return Err(VtiError::Io(format!(
                 "Instalasi Frida via su gagal (exit={:?})",
@@ -154,10 +153,11 @@ pub fn install_frida_binary(
     ) {
         Ok(s) => s,
         Err(VtiError::PermissionDenied(_)) if use_root => {
-            let out = Command::new("su")
-                .args(["-c", &format!("sha256sum '{}'", dest_bin.display())])
-                .output()
-                .map_err(|e| VtiError::Io(format!("Gagal verifikasi SHA-256 via su: {}", e)))?;
+            let out = crate::sys::run_su_cmd_with_timeout(
+                &format!("sha256sum '{}'", dest_bin.display()),
+                8,
+            )
+            .map_err(|e| VtiError::Io(format!("Gagal verifikasi SHA-256 via su: {}", e)))?;
             if !out.status.success() {
                 return Err(VtiError::Io(format!(
                     "Verifikasi SHA-256 via su gagal (exit={:?})",

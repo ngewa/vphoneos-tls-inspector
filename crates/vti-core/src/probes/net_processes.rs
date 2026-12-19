@@ -84,9 +84,10 @@ pub fn collect_net_processes(proc_root: &Path, use_root: bool) -> Vec<NetProcess
     }
 
     // Jika mode root diaktifkan oleh pengguna, kumpulkan socket:[inode] lintas proses via su.
+    // Baca cmdline/comm secara malas hanya untuk PID yang benar-benar memiliki socket.
     if use_root {
-        let su_cmd = "for p in /proc/[0-9]*; do pid=${p#/proc/}; cmd=$(tr '\\0' ' ' < \"$p/cmdline\" 2>/dev/null); [ -z \"$cmd\" ] && cmd=$(cat \"$p/comm\" 2>/dev/null); for f in \"$p\"/fd/*; do l=$(readlink \"$f\" 2>/dev/null); case \"$l\" in socket:\\[*\\]) echo \"$pid|${f##*/}|$l|$cmd\";; esac; done; done";
-        if let Ok(out) = Command::new("su").args(["-c", su_cmd]).output() {
+        let su_cmd = "for p in /proc/[0-9]*; do pid=${p#/proc/}; cmd=''; for f in \"$p\"/fd/*; do l=$(readlink \"$f\" 2>/dev/null) || continue; case \"$l\" in socket:\\[*\\]) if [ -z \"$cmd\" ]; then cmd=$(tr '\\0' ' ' < \"$p/cmdline\" 2>/dev/null); [ -z \"$cmd\" ] && cmd=$(cat \"$p/comm\" 2>/dev/null); fi; echo \"$pid|${f##*/}|$l|$cmd\";; esac; done; done";
+        if let Ok(out) = crate::sys::run_su_cmd_with_timeout(su_cmd, 8) {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines() {
@@ -119,9 +120,10 @@ pub fn collect_net_processes(proc_root: &Path, use_root: bool) -> Vec<NetProcess
         let raw = match fs::read_to_string(&net_path) {
             Ok(r) => r,
             Err(_) if use_root => {
-                let out = Command::new("su")
-                    .args(["-c", &format!("cat '{}'", net_path.display())])
-                    .output();
+                let out = crate::sys::run_su_cmd_with_timeout(
+                    &format!("cat '{}'", net_path.display()),
+                    5,
+                );
                 match out {
                     Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
                     _ => continue,
@@ -205,16 +207,17 @@ pub fn kill_network_process(
     }
 
     let sig = if force_kill { "KILL" } else { "TERM" };
-    let status = if use_root {
-        Command::new("su")
-            .args(["-c", &format!("kill -{} {}", sig, pid)])
-            .status()
+    let output = if use_root {
+        crate::sys::run_su_cmd_with_timeout(&format!("kill -{} {}", sig, pid), 5)
     } else {
-        Command::new("kill")
-            .args([&format!("-{}", sig), &pid.to_string()])
-            .status()
+        crate::sys::run_cmd_with_timeout(
+            "kill",
+            &[&format!("-{}", sig), &pid.to_string()],
+            std::time::Duration::from_secs(5),
+        )
     }
     .map_err(|e| VtiError::Io(format!("Gagal menjalankan kill -{} {}: {}", sig, pid, e)))?;
+    let status = output.status;
 
     if !status.success() {
         return Err(VtiError::PermissionDenied(format!(
@@ -296,7 +299,7 @@ pub fn check_target_package_running(
 
     if use_root {
         let su_cmd = "for p in /proc/[0-9]*; do pid=${p#/proc/}; cmd=$(tr '\\0' ' ' < \"$p/cmdline\" 2>/dev/null); [ -z \"$cmd\" ] && cmd=$(cat \"$p/comm\" 2>/dev/null); echo \"$pid|$cmd\"; done";
-        if let Ok(out) = Command::new("su").args(["-c", su_cmd]).output() {
+        if let Ok(out) = crate::sys::run_su_cmd_with_timeout(su_cmd, 6) {
             if out.status.success() {
                 for line in String::from_utf8_lossy(&out.stdout).lines() {
                     let Some((pid_s, cmd)) = line.split_once('|') else { continue };

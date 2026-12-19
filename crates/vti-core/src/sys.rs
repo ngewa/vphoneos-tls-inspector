@@ -3,10 +3,10 @@
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
@@ -198,12 +198,85 @@ pub fn read_lines_bounded(path: &Path, max_lines: usize) -> Result<Vec<String>, 
     Ok(lines)
 }
 
+/// Menjalankan perintah dengan `stdin` ditutup (`Stdio::null()`) dan batas waktu eksekusi.
+/// Mencegah proses seperti `su` menggantung selamanya saat menunggu input atau membaca `/proc` yang macet.
+pub fn run_cmd_with_timeout(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Output, VtiError> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| VtiError::from_io(program, e))?;
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let out_handle = std::thread::spawn(move || -> Vec<u8> {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || -> Vec<u8> {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
+                    return Err(VtiError::Io(format!(
+                        "Perintah '{}' timeout setelah {} detik",
+                        program,
+                        timeout.as_secs()
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_handle.join();
+                let _ = err_handle.join();
+                return Err(VtiError::from_io(program, e));
+            }
+        }
+    };
+
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+/// Menjalankan perintah root `su -c <cmd>` dengan `stdin` tertutup dan timeout aman.
+pub fn run_su_cmd_with_timeout(su_cmd: &str, timeout_secs: u64) -> Result<Output, VtiError> {
+    run_cmd_with_timeout("su", &["-c", su_cmd], Duration::from_secs(timeout_secs))
+}
+
 /// Menjalankan perintah sistem read-only tetap (tanpa shell) dengan daftar argumen eksplisit.
 pub fn run_readonly_cmd(program: &str, args: &[&str]) -> Result<String, VtiError> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|e| VtiError::from_io(program, e))?;
+    let timeout_secs = if program == "su" { 10 } else { 15 };
+    let output = run_cmd_with_timeout(program, args, Duration::from_secs(timeout_secs))?;
 
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())

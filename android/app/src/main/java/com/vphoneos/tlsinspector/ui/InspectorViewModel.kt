@@ -750,8 +750,10 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
         isNetProcBusy = true
         viewModelScope.launch {
             try {
-                targetRunningJson = withContext(Dispatchers.IO) {
-                    VtiBridge.nativeCheckTargetAppRunning(pkg.trim(), useRoot)
+                targetRunningJson = kotlinx.coroutines.withTimeout(15_000L) {
+                    withContext(Dispatchers.IO) {
+                        VtiBridge.nativeCheckTargetAppRunning(pkg.trim(), useRoot)
+                    }
                 }
             } catch (t: Throwable) {
                 netProcMessage = t.message
@@ -767,8 +769,10 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
         netProcMessage = null
         viewModelScope.launch {
             try {
-                val raw = withContext(Dispatchers.IO) {
-                    VtiBridge.nativeListNetworkProcesses(useRoot)
+                val raw = kotlinx.coroutines.withTimeout(15_000L) {
+                    withContext(Dispatchers.IO) {
+                        VtiBridge.nativeListNetworkProcesses(useRoot)
+                    }
                 }
                 val arr = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: org.json.JSONArray()
                 val list = buildList {
@@ -807,8 +811,10 @@ class InspectorViewModel(application: Application) : AndroidViewModel(applicatio
         isNetProcBusy = true
         viewModelScope.launch {
             try {
-                val raw = withContext(Dispatchers.IO) {
-                    VtiBridge.nativeKillNetworkProcess(pid, expectedName, forceKill, useRoot, true)
+                val raw = kotlinx.coroutines.withTimeout(15_000L) {
+                    withContext(Dispatchers.IO) {
+                        VtiBridge.nativeKillNetworkProcess(pid, expectedName, forceKill, useRoot, true)
+                    }
                 }
                 val obj = runCatching { JSONObject(raw) }.getOrNull()
                 if (obj?.optBoolean("error", false) == true) {
