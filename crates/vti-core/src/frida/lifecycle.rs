@@ -274,40 +274,57 @@ pub fn start_frida_server(
                 note
             )));
         }
-        // CATATAN: command ini TIDAK bisa pakai `exec` untuk menggantikan image shell,
-        // karena dipanggil lewat `.output()` yang menunggu seluruh command `-c` selesai —
-        // kalau frida-server (daemon jangka panjang) di-exec langsung tanpa di-background,
-        // `.output()` akan hang selamanya menunggu frida-server keluar. Makanya dipakai
-        // `nohup ... & echo $!` supaya shell `-c` membackground frida-server (nohup meng-exec
-        // ke biner target tanpa fork tambahan) lalu segera keluar sendiri setelah mencetak
-        // PID — plus `; exit 0` eksplisit di akhir supaya shell `-c` tidak pernah menggantung
-        // menunggu apa pun lagi setelah mem-background job-nya.
+        // Gunakan Stdio::null() dan tulis PID langsung ke `paths.pid_file` di dalam shell
+        // agar pipe stdout/stderr `.output()` tidak pernah hang menunggu EOF dari daemon `su` / `frida-server`.
+        let _ = fs::remove_file(&paths.pid_file);
         let cmd = format!(
-            "mkdir -p '{}' && chmod 755 '{}' && nohup '{}' -l {} > '{}' 2> '{}' </dev/null & echo $!; exit 0",
-            paths.install_dir.display(),
-            paths.install_dir.display(),
-            paths.binary_path.display(),
-            FRIDA_DEFAULT_LISTEN_ADDR,
-            paths.stdout_log.display(),
-            paths.stderr_log.display()
+            "mkdir -p '{dir}' && chmod 755 '{dir}' && rm -f '{pidf}' && (setsid '{bin}' -l {addr} > '{out}' 2> '{err}' </dev/null & echo $! > '{pidf}'; chmod 644 '{pidf}' '{out}' '{err}' 2>/dev/null || true)",
+            dir = paths.install_dir.display(),
+            pidf = paths.pid_file.display(),
+            bin = paths.binary_path.display(),
+            addr = FRIDA_DEFAULT_LISTEN_ADDR,
+            out = paths.stdout_log.display(),
+            err = paths.stderr_log.display(),
         );
-        let out = Command::new("su")
+        let mut su_child = Command::new("su")
             .args(["-c", &cmd])
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
             .map_err(|e| VtiError::Io(format!("Gagal menjalankan frida-server via su: {}", e)))?;
-        if !out.status.success() {
-            return Err(VtiError::Io(format!(
-                "frida-server via su gagal (exit={:?}): {}",
-                out.status.code(),
-                String::from_utf8_lossy(&out.stderr).trim()
-            )));
+
+        // Tunggu terikat waktu (maks 5 detik) hingga `su` selesai atau `pid_file` tertulis.
+        let mut read_pid: Option<u32> = None;
+        for _ in 0..50 {
+            if let Ok(raw) = fs::read_to_string(&paths.pid_file) {
+                if let Ok(p) = raw.trim().parse::<u32>() {
+                    if p > 0 {
+                        read_pid = Some(p);
+                        break;
+                    }
+                }
+            }
+            if let Ok(Some(status)) = su_child.try_wait() {
+                if !status.success() {
+                    return Err(VtiError::Io(format!(
+                        "frida-server via su gagal (exit={:?})",
+                        status.code()
+                    )));
+                }
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .lines()
-            .last()
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .ok_or_else(|| VtiError::Io("Gagal membaca PID frida-server dari su".to_string()))?
+
+        if read_pid.is_none() {
+            if let Ok(raw) = fs::read_to_string(&paths.pid_file) {
+                read_pid = raw.trim().parse::<u32>().ok().filter(|&p| p > 0);
+            }
+        }
+        read_pid.ok_or_else(|| {
+            VtiError::Io("Timeout/gagal membaca PID frida-server setelah start via su".to_string())
+        })?
     } else {
         fs::create_dir_all(&paths.install_dir)
             .map_err(|e| VtiError::from_io(&paths.install_dir.display().to_string(), e))?;
